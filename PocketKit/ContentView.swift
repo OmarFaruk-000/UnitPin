@@ -8,34 +8,12 @@
 import SwiftUI
 import AppKit
 
-// Developer tool action signals: sidebar rows (ContentView) post these;
-// TextToolView acts on them once it mounts (see its onReceive handlers).
-extension Notification.Name {
-    static let devToolSelectJson = Notification.Name("devToolSelectJson")
-    static let devToolSelectBase64 = Notification.Name("devToolSelectBase64")
-    static let devToolSelectUrl = Notification.Name("devToolSelectUrl")
-    static let devToolActionSample = Notification.Name("devToolActionSample")
-    static let devToolActionClear = Notification.Name("devToolActionClear")
-    static let devToolActionOpen = Notification.Name("devToolActionOpen")
-    static let devToolActionFind = Notification.Name("devToolActionFind")
-    static let devToolActionExport = Notification.Name("devToolActionExport")
-    static let devToolActionFormat = Notification.Name("devToolActionFormat")
-    static let devToolActionMinify = Notification.Name("devToolActionMinify")
-    static let devToolActionValidate = Notification.Name("devToolActionValidate")
-    static let devToolActionCopy = Notification.Name("devToolActionCopy")
-    static let devToolActionEncode = Notification.Name("devToolActionEncode")
-    static let devToolActionDecode = Notification.Name("devToolActionDecode")
-    static let devToolSetUrlModeFull = Notification.Name("devToolSetUrlModeFull")
-    static let devToolSetUrlModeComponent = Notification.Name("devToolSetUrlModeComponent")
-}
-
 struct ContentView: View {
     @State private var selectedDestination: SidebarDestination = .tool(.qrCode)
     @State private var commandTarget: ToolSection?
 
     // Always start with sidebar collapsed (.detailOnly)
     @State private var columnVisibility: NavigationSplitViewVisibility = .detailOnly
-    @State private var activeDevTool: DeveloperTool = .json
 
     // Shared QR Code Studio view model so sidebar template selection and
     // programmatic mode changes (Import decode, History restore, Saved Folders)
@@ -46,6 +24,11 @@ struct ContentView: View {
     // bi-directional sync with the Smart Quick Bar, History, and Pinned Pairs.
     @State private var unitViewModel = UnitConverterViewModel(storage: .shared, persistsChanges: true)
 
+    // Shared Developer Tools workspace view model so sidebar group/tool selection
+    // stays in bi-directional sync with the ⌘K Quick Jump bar, Smart Paste,
+    // History, Snippets, and Pinned Tools.
+    @State private var devToolsViewModel = DeveloperToolsWorkspaceViewModel(storage: .shared, persistsChanges: true)
+
     // Disclosure state is session-only (@State): QR Code Studio, Unit Converter,
     // and Developer Tools all start collapsed. Manual toggles during the session
     // are preserved; ⌘Q + reopen starts clean.
@@ -53,9 +36,7 @@ struct ContentView: View {
     @State private var isUnitConverterExpanded: Bool = false
     @State private var expandedUnitGroups: Set<ConversionCategoryGroup> = []
     @State private var isDevToolsExpanded: Bool = false
-    @State private var isJSONExpanded: Bool = false
-    @State private var isBase64Expanded: Bool = false
-    @State private var isURLExpanded: Bool = false
+    @State private var expandedDevToolGroups: Set<DeveloperToolGroup> = []
     @State private var isFoldersExpanded: Bool = true
 
     // Saved Folders modal/alert state
@@ -86,6 +67,10 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("NavigateToTool"))) { notification in
             if let tool = notification.userInfo?["tool"] as? ToolSection {
                 commandTarget = tool
+            }
+            if let raw = notification.userInfo?["developerTool"] as? String,
+               let devTool = DeveloperTool(rawValue: raw) {
+                devToolsViewModel.selectTool(devTool)
             }
         }
         .onChange(of: commandTarget) { _, newValue in
@@ -426,60 +411,31 @@ struct ContentView: View {
             DevToolsTopLevelRow(
                 isExpanded: isDevToolsExpanded,
                 isSelected: selectedTool == .textTools && !isDevToolsExpanded,
-                onChevron: { withAnimation(.easeInOut(duration: 0.2)) { isDevToolsExpanded.toggle() } },
-                onActivate: {
-                    // Preserve manual expand/collapse: label activates
-                    // Developer Tools without touching its expanded state.
+                onChevron: {
                     withAnimation(.easeInOut(duration: 0.2)) {
-                        selectedDestination = .tool(.textTools)
+                        isDevToolsExpanded.toggle()
+                    }
+                },
+                onActivate: {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        if selectedTool == .textTools {
+                            isDevToolsExpanded.toggle()
+                        } else {
+                            selectedDestination = .tool(.textTools)
+                        }
                     }
                 }
             )
 
             if isDevToolsExpanded {
-                subToolRow(.json,
-                           isExpanded: isJSONExpanded,
-                           isActive: selectedTool == .textTools && activeDevTool == .json,
-                           onChevron: { withAnimation(.easeInOut(duration: 0.2)) { isJSONExpanded.toggle() } },
-                           onSelect: {
-                               // Preserve manual state: select only, no auto-expand.
-                               activeDevTool = .json
-                               withAnimation(.easeInOut(duration: 0.2)) {
-                                   selectedDestination = .tool(.textTools)
-                               }
-                               NotificationCenter.default.post(name: .devToolSelectJson, object: nil)
-                           }) {
-                    if isJSONExpanded { jsonActionRows }
-                }
+                VStack(alignment: .leading, spacing: 2) {
+                    if !devToolsViewModel.pinnedTools.isEmpty {
+                        pinnedDevToolsSidebarSubgroup
+                    }
 
-                subToolRow(.base64,
-                           isExpanded: isBase64Expanded,
-                           isActive: selectedTool == .textTools && activeDevTool == .base64,
-                           onChevron: { withAnimation(.easeInOut(duration: 0.2)) { isBase64Expanded.toggle() } },
-                           onSelect: {
-                               // Preserve manual state: select only, no auto-expand.
-                               activeDevTool = .base64
-                               withAnimation(.easeInOut(duration: 0.2)) {
-                                   selectedDestination = .tool(.textTools)
-                               }
-                               NotificationCenter.default.post(name: .devToolSelectBase64, object: nil)
-                           }) {
-                    if isBase64Expanded { base64ActionRows }
-                }
-
-                subToolRow(.url,
-                           isExpanded: isURLExpanded,
-                           isActive: selectedTool == .textTools && activeDevTool == .url,
-                           onChevron: { withAnimation(.easeInOut(duration: 0.2)) { isURLExpanded.toggle() } },
-                           onSelect: {
-                               // Preserve manual state: select only, no auto-expand.
-                               activeDevTool = .url
-                               withAnimation(.easeInOut(duration: 0.2)) {
-                                   selectedDestination = .tool(.textTools)
-                               }
-                               NotificationCenter.default.post(name: .devToolSelectUrl, object: nil)
-                           }) {
-                    if isURLExpanded { urlModeAndActionRows }
+                    ForEach(DeveloperToolGroup.allCases) { group in
+                        devToolGroupSection(for: group)
+                    }
                 }
             }
         }
@@ -487,95 +443,101 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func subToolRow<Children: View>(
-        _ tool: DeveloperTool,
-        isExpanded: Bool,
-        isActive: Bool,
-        onChevron: @escaping () -> Void,
-        onSelect: @escaping () -> Void,
-        @ViewBuilder children: () -> Children
-    ) -> some View {
+    private var pinnedDevToolsSidebarSubgroup: some View {
         VStack(alignment: .leading, spacing: 2) {
-            SubToolRowView(
-                tool: tool,
-                isExpanded: isExpanded,
-                isSelected: isActive,
-                onChevron: onChevron,
-                onSelect: onSelect
+            HStack(spacing: 5) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundColor(.orange)
+                Text("PINNED")
+                    .font(PocketTypography.helper.weight(.semibold))
+                    .tracking(0.5)
+                    .foregroundColor(.secondary)
+                Spacer(minLength: 4)
+            }
+            .padding(.leading, 18)
+            .padding(.trailing, 8)
+            .padding(.top, 4)
+            .padding(.bottom, 2)
+
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(devToolsViewModel.pinnedTools) { tool in
+                    DevToolItemRowView(
+                        tool: tool,
+                        isPinned: true,
+                        isSelected: selectedTool == .textTools
+                            && devToolsViewModel.selectedTool == tool
+                    ) {
+                        selectDeveloperTool(tool)
+                    }
+                }
+            }
+            .padding(.leading, 14)
+
+            Divider()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+        }
+    }
+
+    @ViewBuilder
+    private func devToolGroupSection(for group: DeveloperToolGroup) -> some View {
+        let isGroupExpanded = expandedDevToolGroups.contains(group)
+        let tools = DeveloperTool.tools(in: group)
+
+        VStack(alignment: .leading, spacing: 2) {
+            DevToolGroupRowView(
+                group: group,
+                isExpanded: isGroupExpanded,
+                isSelected: selectedTool == .textTools
+                    && devToolsViewModel.selectedTool.group == group,
+                onChevron: {
+                    toggleDevToolGroupExpansion(group)
+                },
+                onSelect: {
+                    if devToolsViewModel.selectedTool.group != group,
+                       let firstTool = tools.first {
+                        devToolsViewModel.selectTool(firstTool)
+                    }
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        selectedDestination = .tool(.textTools)
+                    }
+                }
             )
-            if isExpanded { children().padding(.leading, 22) }
+
+            if isGroupExpanded {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(tools) { tool in
+                        DevToolItemRowView(
+                            tool: tool,
+                            isPinned: devToolsViewModel.isToolPinned(tool),
+                            isSelected: selectedTool == .textTools
+                                && devToolsViewModel.selectedTool == tool
+                        ) {
+                            selectDeveloperTool(tool)
+                        }
+                    }
+                }
+                .padding(.leading, 22)
+            }
         }
     }
 
-    @ViewBuilder
-    private var jsonActionRows: some View {
-        actionRow(symbol: "doc.text", label: "Sample") { activateTool(.json, post: .devToolActionSample) }
-        actionRow(symbol: "trash", label: "Clear") { activateTool(.json, post: .devToolActionClear) }
-        actionRow(symbol: "folder", label: "Open") { activateTool(.json, post: .devToolActionOpen) }
-        actionRow(symbol: "magnifyingglass", label: "Find") { activateTool(.json, post: .devToolActionFind) }
-        actionRow(symbol: "square.and.arrow.up", label: "Export") { activateTool(.json, post: .devToolActionExport) }
-        actionRow(symbol: "wand.and.rays", label: "Format") { activateTool(.json, post: .devToolActionFormat) }
-        actionRow(symbol: "scissors", label: "Minify") { activateTool(.json, post: .devToolActionMinify) }
-        actionRow(symbol: "checkmark.seal", label: "Validate") { activateTool(.json, post: .devToolActionValidate) }
-        actionRow(symbol: "doc.on.doc", label: "Copy") { activateTool(.json, post: .devToolActionCopy) }
-    }
-
-    @ViewBuilder
-    private var base64ActionRows: some View {
-        actionRow(symbol: "doc.text", label: "Sample") { activateTool(.base64, post: .devToolActionSample) }
-        actionRow(symbol: "trash", label: "Clear") { activateTool(.base64, post: .devToolActionClear) }
-        actionRow(symbol: "lock.doc", label: "Encode") { activateTool(.base64, post: .devToolActionEncode) }
-        actionRow(symbol: "lock.open.doc", label: "Decode") { activateTool(.base64, post: .devToolActionDecode) }
-        actionRow(symbol: "doc.on.doc", label: "Copy") { activateTool(.base64, post: .devToolActionCopy) }
-    }
-
-    @ViewBuilder
-    private var urlModeAndActionRows: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            urlModeRow(symbol: "link", label: "Full URL", mode: .full)
-            urlModeRow(symbol: "link.badge.plus", label: "Component", mode: .component)
-        }
-        Divider().padding(.vertical, 3)
-        actionRow(symbol: "doc.text", label: "Sample") { activateTool(.url, post: .devToolActionSample) }
-        actionRow(symbol: "trash", label: "Clear") { activateTool(.url, post: .devToolActionClear) }
-        actionRow(symbol: "link", label: "Encode") { activateTool(.url, post: .devToolActionEncode) }
-        actionRow(symbol: "link.badge.plus", label: "Decode") { activateTool(.url, post: .devToolActionDecode) }
-        actionRow(symbol: "doc.on.doc", label: "Copy") { activateTool(.url, post: .devToolActionCopy) }
-    }
-
-    private func activateTool(_ sub: DeveloperTool, post name: Notification.Name) {
-        // Level-3 action rows: activate + run the action, but strictly
-        // preserve the user's manual expand/collapse state (never auto-expand).
-        activeDevTool = sub
-
+    private func toggleDevToolGroupExpansion(_ group: DeveloperToolGroup) {
         withAnimation(.easeInOut(duration: 0.2)) {
-            selectedDestination = .tool(.textTools)
+            if expandedDevToolGroups.contains(group) {
+                expandedDevToolGroups.remove(group)
+            } else {
+                expandedDevToolGroups.insert(group)
+            }
         }
-        switch sub {
-        case .json: NotificationCenter.default.post(name: .devToolSelectJson, object: nil)
-        case .base64: NotificationCenter.default.post(name: .devToolSelectBase64, object: nil)
-        case .url: NotificationCenter.default.post(name: .devToolSelectUrl, object: nil)
-        default: break
-        }
-        DispatchQueue.main.async { NotificationCenter.default.post(name: name, object: nil) }
     }
 
-    @ViewBuilder
-    private func actionRow(symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        ActionRowView(symbol: symbol, label: label, action: action)
-    }
-
-    @ViewBuilder
-    private func urlModeRow(symbol: String, label: String, mode: URLCodingMode) -> some View {
-        UrlModeRowView(symbol: symbol, label: label, mode: mode) {
-            // Preserve manual expand/collapse: select + set mode only.
-            activeDevTool = .url
+    private func selectDeveloperTool(_ tool: DeveloperTool) {
+        devToolsViewModel.selectTool(tool)
+        if selectedTool != .textTools {
             withAnimation(.easeInOut(duration: 0.2)) {
                 selectedDestination = .tool(.textTools)
-            }
-            NotificationCenter.default.post(name: .devToolSelectUrl, object: nil)
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(name: mode == .full ? .devToolSetUrlModeFull : .devToolSetUrlModeComponent, object: nil)
             }
         }
     }
@@ -609,7 +571,7 @@ struct ContentView: View {
         switch tool {
         case .qrCode: QRCodeStudioView(viewModel: qrViewModel)
         case .unitConverter: UnitConverterView(viewModel: unitViewModel)
-        case .textTools: TextToolView()
+        case .textTools: DeveloperToolsStudioView(workspace: devToolsViewModel)
         }
     }
 }
@@ -970,8 +932,8 @@ struct DevToolsTopLevelRow: View {
     }
 }
 
-struct SubToolRowView: View {
-    let tool: DeveloperTool
+private struct DevToolGroupRowView: View {
+    let group: DeveloperToolGroup
     let isExpanded: Bool
     let isSelected: Bool
     let onChevron: () -> Void
@@ -995,103 +957,82 @@ struct SubToolRowView: View {
             }
             .buttonStyle(.plain)
             .onHover { isChevronHovered = $0 }
-            .accessibilityLabel(isExpanded ? "Collapse \(tool.rawValue)" : "Expand \(tool.rawValue)")
+            .accessibilityLabel(isExpanded ? "Collapse \(group.rawValue)" : "Expand \(group.rawValue)")
 
             Button(action: onSelect) {
                 HStack(spacing: 8) {
-                    Image(systemName: tool.icon)
-                        .font(.system(size: 13))
-                    Text(tool.rawValue)
+                    Image(systemName: group.icon)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(isSelected ? .white : .secondary)
+                        .frame(width: 18, alignment: .center)
+                    Text(group.rawValue)
                         .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.control)
                         .lineLimit(1)
                         .minimumScaleFactor(0.88)
                     Spacer()
                 }
                 .contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }
+            .buttonStyle(.plain)
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
         .padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear))
+        )
         .foregroundColor(isSelected ? .white : .primary)
         .onHover { isHovered = $0 }
+        .animation(.easeInOut(duration: 0.16), value: isSelected)
+        .accessibilityLabel("\(group.rawValue) developer tool group")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-struct ActionRowView: View {
-    let symbol: String
-    let label: String
-    let action: () -> Void
+private struct DevToolItemRowView: View {
+    let tool: DeveloperTool
+    let isPinned: Bool
+    let isSelected: Bool
+    let onSelect: () -> Void
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
+        Button(action: onSelect) {
             HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
-                    .frame(width: 18)
-                Text(label)
-                    .font(PocketTypography.fieldLabel.weight(.regular))
+                Image(systemName: tool.icon)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(isSelected ? .primary : .secondary)
+                    .frame(width: 18, alignment: .center)
+                Text(tool.shortName)
+                    .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.control)
                     .lineLimit(1)
-                Spacer()
+                    .minimumScaleFactor(0.88)
+                Spacer(minLength: 4)
+                if isPinned {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(.orange.opacity(0.85))
+                }
             }
+            .contentShape(Rectangle())
             .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(isHovered ? Color.primary.opacity(0.06) : Color.clear))
+            .padding(.vertical, 5.5)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? Color.primary.opacity(0.12)
+                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                    )
+            )
         }
         .buttonStyle(.plain)
         .foregroundColor(.primary)
         .onHover { isHovered = $0 }
-    }
-}
-
-struct UrlModeRowView: View {
-    let symbol: String
-    let label: String
-    let mode: URLCodingMode
-    let action: () -> Void
-    @AppStorage("pocketkit.urlCodingModeRaw") private var storedModeRaw: String = "full"
-    @State private var isHovered = false
-    private var isActive: Bool { storedModeRaw == (mode == .full ? "full" : "component") }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                ZStack {
-                    if isActive {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundColor(.accentColor)
-                    }
-                }
-                .frame(width: 14)
-
-                Image(systemName: symbol)
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
-                    .frame(width: 18)
-
-                Text(label)
-                    .font(isActive ? PocketTypography.fieldLabel.weight(.semibold) : PocketTypography.fieldLabel.weight(.regular))
-                    .foregroundColor(isActive ? .primary : .primary.opacity(0.85))
-                    .lineLimit(1)
-
-                Spacer()
-
-                if isActive {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 6, height: 6)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(isHovered ? Color.primary.opacity(0.06) : Color.clear))
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
+        .animation(.easeInOut(duration: 0.16), value: isSelected)
+        .accessibilityLabel("\(tool.rawValue) developer tool")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
