@@ -26,7 +26,7 @@ struct LiquidGlassSegmentedControl<Item: Hashable & Identifiable>: View {
         }
 
         if #available(macOS 27.0, *) {
-            basePicker.pickerStyle(.tabs)
+            basePicker.pickerStyle(.tabs).buttonBorderShape(.capsule)
         } else {
             basePicker.pickerStyle(.segmented)
         }

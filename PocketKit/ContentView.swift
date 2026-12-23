@@ -27,7 +27,7 @@ struct ContentView: View {
     // Shared Developer Tools workspace view model so sidebar group/tool selection
     // stays in bi-directional sync with the ⌘K Quick Jump bar, Smart Paste,
     // History, Snippets, and Pinned Tools.
-    @State private var devToolsViewModel = DeveloperToolsWorkspaceViewModel(storage: .shared, persistsChanges: true)
+    @State private var devToolsViewModel = DeveloperToolsWorkspaceViewModel(storage: .shared, persistsChanges: true, restoreLastSelectedTool: false)
 
     // Disclosure state is session-only (@State): QR Code Studio, Unit Converter,
     // and Developer Tools all start collapsed. Manual toggles during the session
@@ -37,6 +37,7 @@ struct ContentView: View {
     @State private var expandedUnitGroups: Set<ConversionCategoryGroup> = []
     @State private var isDevToolsExpanded: Bool = false
     @State private var expandedDevToolGroups: Set<DeveloperToolGroup> = []
+    @State private var isJSONModesExpanded: Bool = false
     @State private var isFoldersExpanded: Bool = true
 
     // Saved Folders modal/alert state
@@ -508,13 +509,52 @@ struct ContentView: View {
             if isGroupExpanded {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(tools) { tool in
-                        DevToolItemRowView(
-                            tool: tool,
-                            isPinned: devToolsViewModel.isToolPinned(tool),
-                            isSelected: selectedTool == .textTools
-                                && devToolsViewModel.selectedTool == tool
-                        ) {
-                            selectDeveloperTool(tool)
+                        if tool == .json {
+                            VStack(alignment: .leading, spacing: 2) {
+                                DevJSONExpandableToolRowView(
+                                    isExpanded: isJSONModesExpanded,
+                                    isPinned: devToolsViewModel.isToolPinned(.json),
+                                    isSelected: selectedTool == .textTools
+                                        && devToolsViewModel.selectedTool == .json
+                                        && !isJSONModesExpanded,
+                                    isActiveParent: selectedTool == .textTools
+                                        && devToolsViewModel.selectedTool == .json,
+                                    onChevron: {
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            isJSONModesExpanded.toggle()
+                                        }
+                                    },
+                                    onSelect: {
+                                        selectDeveloperTool(.json)
+                                    }
+                                )
+
+                                if isJSONModesExpanded {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        ForEach(JSONStudioMode.allCases) { jsonMode in
+                                            DevJSONModeRowView(
+                                                mode: jsonMode,
+                                                isSelected: selectedTool == .textTools
+                                                    && devToolsViewModel.selectedTool == .json
+                                                    && devToolsViewModel.selectedJSONMode == jsonMode
+                                            ) {
+                                                devToolsViewModel.selectedJSONMode = jsonMode
+                                                selectDeveloperTool(.json)
+                                            }
+                                        }
+                                    }
+                                    .padding(.leading, 20)
+                                }
+                            }
+                        } else {
+                            DevToolItemRowView(
+                                tool: tool,
+                                isPinned: devToolsViewModel.isToolPinned(tool),
+                                isSelected: selectedTool == .textTools
+                                    && devToolsViewModel.selectedTool == tool
+                            ) {
+                                selectDeveloperTool(tool)
+                            }
                         }
                     }
                 }
@@ -986,6 +1026,118 @@ private struct DevToolGroupRowView: View {
         .onHover { isHovered = $0 }
         .animation(.easeInOut(duration: 0.16), value: isSelected)
         .accessibilityLabel("\(group.rawValue) developer tool group")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct DevJSONExpandableToolRowView: View {
+    let isExpanded: Bool
+    let isPinned: Bool
+    let isSelected: Bool
+    let isActiveParent: Bool
+    let onChevron: () -> Void
+    let onSelect: () -> Void
+    @State private var isHovered = false
+    @State private var isChevronHovered = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button(action: onChevron) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 20, height: 22)
+                    .contentShape(Rectangle())
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(isChevronHovered ? Color.primary.opacity(0.08) : Color.clear)
+                    )
+            }
+            .buttonStyle(.plain)
+            .onHover { isChevronHovered = $0 }
+            .accessibilityLabel(isExpanded ? "Collapse JSON modes" : "Expand JSON modes")
+
+            Button(action: onSelect) {
+                HStack(spacing: 8) {
+                    Image(systemName: DeveloperTool.json.icon)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(isSelected || isActiveParent ? .primary : .secondary)
+                        .frame(width: 18, alignment: .center)
+                    Text(DeveloperTool.json.shortName)
+                        .font(
+                            isSelected || isActiveParent
+                                ? PocketTypography.controlMedium.weight(.semibold)
+                                : PocketTypography.control
+                        )
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.88)
+                    Spacer(minLength: 4)
+                    if isPinned {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(.orange.opacity(0.85))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, 4)
+        .padding(.trailing, 10)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(
+                    isSelected
+                        ? Color.primary.opacity(0.12)
+                        : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                )
+        )
+        .foregroundColor(.primary)
+        .onHover { isHovered = $0 }
+        .animation(.easeInOut(duration: 0.16), value: isSelected)
+        .accessibilityLabel("\(DeveloperTool.json.rawValue) developer tool")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct DevJSONModeRowView: View {
+    let mode: JSONStudioMode
+    let isSelected: Bool
+    let onSelect: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 7) {
+                Image(systemName: mode.icon)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(isSelected ? .accentColor : .secondary)
+                    .frame(width: 16, alignment: .center)
+                Text(mode.rawValue)
+                    .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.control)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.88)
+                Spacer(minLength: 4)
+            }
+            .contentShape(Rectangle())
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4.5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? Color.primary.opacity(0.12)
+                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .foregroundColor(.primary)
+        .onHover { isHovered = $0 }
+        .animation(.easeInOut(duration: 0.16), value: isSelected)
+        .accessibilityLabel("\(mode.rawValue) JSON mode")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
