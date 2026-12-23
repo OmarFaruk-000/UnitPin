@@ -54,12 +54,14 @@ struct MenuBarQuickAccessView: View {
     @State private var fromValueText: String = "1"
     @State private var pinnedPairs: [PinnedConversionPair] = []
     @State private var preferredDecimalPrecision: Int = 2
+    @State private var preferredTypographyBasePx: Double = 16.0
 
     // MARK: - Quick QR State
     @State private var qrInputText: String = "https://apple.com"
     @State private var qrImage: NSImage?
     @State private var qrErrorMessage: String?
     @State private var qrGenerationCounter: UInt64 = 0
+    @State private var qrRenderTask: Task<Void, Never>?
 
     // MARK: - Quick Dev State
     @State private var devMode: QuickDevMode = .json
@@ -113,11 +115,35 @@ struct MenuBarQuickAccessView: View {
             reloadConverterPreferences()
             regenerateQRCode()
         }
+        .onDisappear {
+            qrRenderTask?.cancel()
+            qrRenderTask = nil
+            copyFeedbackTask?.cancel()
+            copyFeedbackTask = nil
+        }
         .onChange(of: selectedTab) { _, newTab in
             if newTab == .convert {
                 reloadPinnedPairs()
                 reloadConverterPreferences()
             }
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: HistoryStorageService.favoritesDidChangeNotification)
+        ) { notification in
+            guard notification.userInfo?[HistoryStorageService.storePathUserInfoKey] as? String
+                    == HistoryStorageService.shared.baseDirectoryURL.path else {
+                return
+            }
+            reloadPinnedPairs()
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: HistoryStorageService.preferencesDidChangeNotification)
+        ) { notification in
+            guard notification.userInfo?[HistoryStorageService.storePathUserInfoKey] as? String
+                    == HistoryStorageService.shared.baseDirectoryURL.path else {
+                return
+            }
+            reloadConverterPreferences()
         }
     }
 
@@ -205,7 +231,7 @@ struct MenuBarQuickAccessView: View {
     }
 
     private var currentUnits: [NamedDimension] {
-        convertCategory.units(mode: digitalStorageMode)
+        convertCategory.crossStandardUnits(primaryMode: digitalStorageMode)
     }
 
     private var safeFromUnit: NamedDimension {
@@ -229,8 +255,16 @@ struct MenuBarQuickAccessView: View {
             get: { convertCategory },
             set: { newCategory in
                 guard newCategory != convertCategory else { return }
+                if convertCategory == .length && newCategory != .length {
+                    let trimmed = fromValueText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let normalized = Self.normalizeFeetInchesQuotes(trimmed)
+                    if let feetValue = UnitExpressionParser.parseFeetAndInches(normalized),
+                       feetValue.isFinite {
+                        fromValueText = formatEditableNumericValue(feetValue)
+                    }
+                }
                 convertCategory = newCategory
-                let units = newCategory.units(mode: digitalStorageMode)
+                let units = newCategory.crossStandardUnits(primaryMode: digitalStorageMode)
                 fromUnitIndex = 0
                 toUnitIndex = units.count > 1 ? 1 : 0
             }
@@ -242,18 +276,46 @@ struct MenuBarQuickAccessView: View {
             get: { digitalStorageMode },
             set: { newMode in
                 guard newMode != digitalStorageMode else { return }
+                let previousFromID = safeFromUnit.id
+                let previousToID = safeToUnit.id
                 digitalStorageMode = newMode
-                let units = convertCategory.units(mode: newMode)
+                let units = convertCategory.crossStandardUnits(primaryMode: newMode)
                 if !units.isEmpty {
-                    fromUnitIndex = min(max(fromUnitIndex, 0), units.count - 1)
-                    toUnitIndex = min(max(toUnitIndex, 0), units.count - 1)
+                    fromUnitIndex = units.firstIndex(where: { $0.id == previousFromID }) ?? 0
+                    let fallbackTo = units.count > 1 ? 1 : 0
+                    toUnitIndex = units.firstIndex(where: { $0.id == previousToID }) ?? fallbackTo
                 }
             }
         )
     }
 
+    private var fromUnitPickerBinding: Binding<Int> {
+        Binding(
+            get: { fromUnitIndex },
+            set: { newIndex in
+                guard newIndex != fromUnitIndex else { return }
+                let units = currentUnits
+                let wasLengthFeet = (convertCategory == .length && safeFromUnit.symbol == "ft")
+                let nextIsFeet = units.indices.contains(newIndex) && units[newIndex].symbol == "ft"
+                if wasLengthFeet && !nextIsFeet {
+                    let trimmed = fromValueText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let normalized = Self.normalizeFeetInchesQuotes(trimmed)
+                    if let feetValue = UnitExpressionParser.parseFeetAndInches(normalized),
+                       feetValue.isFinite {
+                        fromValueText = formatEditableNumericValue(feetValue)
+                    }
+                }
+                fromUnitIndex = newIndex
+            }
+        )
+    }
+
     private var smartQueryMatch: UnitQueryMatch? {
-        UnitQueryParser.shared.parse(fromValueText, preferredStorageMode: digitalStorageMode)
+        UnitQueryParser.shared.parse(
+            fromValueText,
+            preferredStorageMode: digitalStorageMode,
+            typographyBasePx: preferredTypographyBasePx
+        )
     }
 
     private var parsedFallbackInputValue: Double? {
@@ -277,19 +339,58 @@ struct MenuBarQuickAccessView: View {
     }
 
     private var activeConversionResolution: QuickConvertResolution? {
-        if let match = smartQueryMatch,
-           let targetUnit = match.toUnit,
-           let converted = match.convertedValue,
-           converted.isFinite {
-            return QuickConvertResolution(
-                category: match.category,
-                storageMode: match.storageMode,
-                inputValue: match.value,
-                fromUnit: match.fromUnit,
-                toUnit: targetUnit,
-                convertedValue: converted,
-                smartQueryMatch: match
-            )
+        if let match = smartQueryMatch {
+            if let targetUnit = match.toUnit,
+               let converted = match.convertedValue,
+               converted.isFinite {
+                return QuickConvertResolution(
+                    category: match.category,
+                    storageMode: match.storageMode,
+                    inputValue: match.value,
+                    fromUnit: match.fromUnit,
+                    toUnit: targetUnit,
+                    convertedValue: converted,
+                    smartQueryMatch: match
+                )
+            }
+
+            if match.toUnit == nil {
+                let isAlreadyActiveFeetInchesInput =
+                    match.category == convertCategory
+                    && match.fromUnit.id == safeFromUnit.id
+                    && match.rawValueExpression.trimmingCharacters(in: .whitespacesAndNewlines)
+                        == fromValueText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+                if !isAlreadyActiveFeetInchesInput {
+                    let targetUnits = match.category.crossStandardUnits(primaryMode: match.storageMode)
+                    let resolvedTarget: NamedDimension
+                    if match.category == convertCategory,
+                       safeToUnit.id != match.fromUnit.id,
+                       targetUnits.contains(where: { $0.id == safeToUnit.id }) {
+                        resolvedTarget = safeToUnit
+                    } else {
+                        resolvedTarget = targetUnits.first(where: { $0.id != match.fromUnit.id }) ?? match.fromUnit
+                    }
+
+                    let converted = UnitConversionService.shared.convert(
+                        value: match.value,
+                        from: match.fromUnit,
+                        to: resolvedTarget,
+                        typographyBasePx: preferredTypographyBasePx
+                    )
+                    if converted.isFinite {
+                        return QuickConvertResolution(
+                            category: match.category,
+                            storageMode: match.storageMode,
+                            inputValue: match.value,
+                            fromUnit: match.fromUnit,
+                            toUnit: resolvedTarget,
+                            convertedValue: converted,
+                            smartQueryMatch: match
+                        )
+                    }
+                }
+            }
         }
 
         guard let inputValue = parsedFallbackInputValue else {
@@ -299,7 +400,8 @@ struct MenuBarQuickAccessView: View {
         let result = UnitConversionService.shared.convert(
             value: inputValue,
             from: safeFromUnit,
-            to: safeToUnit
+            to: safeToUnit,
+            typographyBasePx: preferredTypographyBasePx
         )
         guard result.isFinite else {
             return nil
@@ -318,15 +420,6 @@ struct MenuBarQuickAccessView: View {
 
     private var activeFullSmartQueryMatch: UnitQueryMatch? {
         activeConversionResolution?.smartQueryMatch
-    }
-
-    private var activeSingleUnitSmartQueryMatch: UnitQueryMatch? {
-        guard activeConversionResolution == nil,
-              let match = smartQueryMatch,
-              match.toUnit == nil else {
-            return nil
-        }
-        return match
     }
 
     private var activeTargetSymbol: String {
@@ -508,14 +601,20 @@ struct MenuBarQuickAccessView: View {
             }
 
             HStack(spacing: 8) {
-                Picker("From", selection: $fromUnitIndex) {
-                    ForEach(indexedUnits, id: \.offset) { index, unit in
-                        Text(unit.name).tag(index)
-                    }
+                Picker("From", selection: fromUnitPickerBinding) {
+                    quickConvertUnitPickerOptions(indexedUnits: indexedUnits)
                 }
                 .labelsHidden()
 
                 Button {
+                    if convertCategory == .length && safeFromUnit.symbol == "ft" && safeToUnit.symbol != "ft" {
+                        let trimmed = fromValueText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let normalized = Self.normalizeFeetInchesQuotes(trimmed)
+                        if let feetValue = UnitExpressionParser.parseFeetAndInches(normalized),
+                           feetValue.isFinite {
+                            fromValueText = formatEditableNumericValue(feetValue)
+                        }
+                    }
                     let previousFrom = fromUnitIndex
                     fromUnitIndex = toUnitIndex
                     toUnitIndex = previousFrom
@@ -524,21 +623,48 @@ struct MenuBarQuickAccessView: View {
                         .font(.system(size: 11, weight: .semibold))
                 }
                 .buttonStyle(.bordered)
+                .disabled(fromUnitIndex == toUnitIndex)
                 .help("Swap Units")
                 .accessibilityLabel("Swap Units")
 
                 Picker("To", selection: $toUnitIndex) {
-                    ForEach(indexedUnits, id: \.offset) { index, unit in
-                        Text(unit.name).tag(index)
-                    }
+                    quickConvertUnitPickerOptions(indexedUnits: indexedUnits)
                 }
                 .labelsHidden()
             }
         }
     }
 
+    @ViewBuilder
+    private func quickConvertUnitPickerOptions(
+        indexedUnits: [(offset: Int, element: NamedDimension)]
+    ) -> some View {
+        if convertCategory == .digitalStorage, indexedUnits.count > 7 {
+            let primaryTitle = digitalStorageMode.rawValue
+            let alternateTitle = (digitalStorageMode == .siDecimal
+                ? DigitalStorageMode.binaryIEC
+                : DigitalStorageMode.siDecimal).rawValue
+
+            Section(primaryTitle) {
+                ForEach(0..<7, id: \.self) { index in
+                    Text(indexedUnits[index].element.name).tag(index)
+                }
+            }
+
+            Section(alternateTitle) {
+                ForEach(7..<indexedUnits.count, id: \.self) { index in
+                    Text(indexedUnits[index].element.name).tag(index)
+                }
+            }
+        } else {
+            ForEach(indexedUnits, id: \.offset) { index, unit in
+                Text(unit.name).tag(index)
+            }
+        }
+    }
+
     private var quickConvertResultHeader: some View {
-        let activeBadgeMatch = activeFullSmartQueryMatch ?? activeSingleUnitSmartQueryMatch
+        let activeBadgeMatch = activeConversionResolution?.smartQueryMatch
         let badgeText = activeBadgeMatch.map { "Smart Query • \($0.category.rawValue)" }
         let applyHelpText: String = {
             guard let match = activeBadgeMatch else { return "" }
@@ -655,7 +781,11 @@ struct MenuBarQuickAccessView: View {
     }
 
     private func reloadConverterPreferences() {
-        preferredDecimalPrecision = max(0, HistoryStorageService.shared.loadPreferences().decimalPrecision)
+        let prefs = HistoryStorageService.shared.loadPreferences()
+        preferredDecimalPrecision = max(0, prefs.decimalPrecision)
+        preferredTypographyBasePx = prefs.typographyBasePx.isFinite
+            ? max(1.0, prefs.typographyBasePx)
+            : 16.0
     }
 
     private func isPinnedPairActive(_ pair: PinnedConversionPair) -> Bool {
@@ -683,18 +813,26 @@ struct MenuBarQuickAccessView: View {
             resolvedStorageMode = digitalStorageMode
         }
 
-        let units = category.units(mode: resolvedStorageMode)
+        let units = category.crossStandardUnits(primaryMode: resolvedStorageMode)
         guard !units.isEmpty else { return }
 
         let resolvedFromIndex =
             units.firstIndex(where: { $0.id == pair.fromUnitID })
-            ?? category.unitIndex(matchingStoredName: pair.fromUnitName, mode: resolvedStorageMode)
+            ?? category.unitIndex(
+                matchingStoredName: pair.fromUnitName,
+                mode: resolvedStorageMode,
+                includeCrossStandard: true
+            )
             ?? 0
 
         let fallbackToIndex = resolvedFromIndex == 0 ? (units.count > 1 ? 1 : 0) : 0
         let resolvedToIndex =
             units.firstIndex(where: { $0.id == pair.toUnitID })
-            ?? category.unitIndex(matchingStoredName: pair.toUnitName, mode: resolvedStorageMode)
+            ?? category.unitIndex(
+                matchingStoredName: pair.toUnitName,
+                mode: resolvedStorageMode,
+                includeCrossStandard: true
+            )
             ?? fallbackToIndex
 
         let clampedFrom = min(max(resolvedFromIndex, 0), units.count - 1)
@@ -730,19 +868,31 @@ struct MenuBarQuickAccessView: View {
     private func applySmartQuery(_ match: UnitQueryMatch) {
         let targetCategory = match.category
         let targetStorageMode = (targetCategory == .digitalStorage) ? match.storageMode : digitalStorageMode
-        let targetUnits = targetCategory.units(mode: targetStorageMode)
+        let targetUnits = targetCategory.crossStandardUnits(primaryMode: targetStorageMode)
         guard !targetUnits.isEmpty else { return }
 
-        let resolvedFromIndex = targetUnits.firstIndex(where: { $0.id == match.fromUnit.id }) ?? 0
+        let resolvedFromIndex =
+            targetUnits.firstIndex(where: { $0.id == match.fromUnit.id })
+            ?? targetCategory.unitIndex(
+                matchingStoredName: match.fromUnit.name,
+                mode: targetStorageMode,
+                includeCrossStandard: true
+            )
+            ?? 0
 
         let resolvedToIndex: Int
         if let toUnit = match.toUnit,
-           let matchedToIndex = targetUnits.firstIndex(where: { $0.id == toUnit.id }) {
+           let matchedToIndex = targetUnits.firstIndex(where: { $0.id == toUnit.id })
+            ?? targetCategory.unitIndex(
+                matchingStoredName: toUnit.name,
+                mode: targetStorageMode,
+                includeCrossStandard: true
+            ) {
             resolvedToIndex = matchedToIndex
         } else if targetCategory == convertCategory,
-                  targetUnits.indices.contains(toUnitIndex),
-                  toUnitIndex != resolvedFromIndex {
-            resolvedToIndex = toUnitIndex
+                  let preservedTargetIndex = targetUnits.firstIndex(where: { $0.id == safeToUnit.id }),
+                  preservedTargetIndex != resolvedFromIndex {
+            resolvedToIndex = preservedTargetIndex
         } else {
             resolvedToIndex = resolvedFromIndex == 0 ? (targetUnits.count > 1 ? 1 : 0) : 0
         }
@@ -756,7 +906,13 @@ struct MenuBarQuickAccessView: View {
 
         let trimmedRaw = match.rawValueExpression.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedRaw.isEmpty {
-            fromValueText = trimmedRaw
+            if targetCategory == .length && targetUnits[fromUnitIndex].symbol == "ft",
+               trimmedRaw.contains(where: \.isLetter),
+               let canonicalQuote = UnitExpressionParser.canonicalFeetAndInchesQuoteString(trimmedRaw) {
+                fromValueText = canonicalQuote
+            } else {
+                fromValueText = trimmedRaw
+            }
         } else {
             fromValueText = formatEditableNumericValue(match.value)
         }
@@ -765,7 +921,23 @@ struct MenuBarQuickAccessView: View {
     private func saveCurrentConversionToHistory() {
         guard let resolved = activeConversionResolution else { return }
 
-        let formattedFrom = formatNumericValue(resolved.inputValue)
+        let rawEnteredFrom: String
+        if let match = resolved.smartQueryMatch {
+            rawEnteredFrom = match.rawValueExpression.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            rawEnteredFrom = fromValueText.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let normalizedEnteredFrom: String
+        if resolved.category == .length && resolved.fromUnit.symbol == "ft",
+           rawEnteredFrom.contains(where: \.isLetter),
+           let canonicalQuote = UnitExpressionParser.canonicalFeetAndInchesQuoteString(rawEnteredFrom) {
+            normalizedEnteredFrom = canonicalQuote
+        } else {
+            normalizedEnteredFrom = rawEnteredFrom
+        }
+        let formattedFrom = (!normalizedEnteredFrom.isEmpty && resolved.inputValue.isFinite)
+            ? normalizedEnteredFrom
+            : formatNumericValue(resolved.inputValue)
         let formattedTo = formatNumericValue(resolved.convertedValue)
         let newRecord = ConversionRecord(
             category: resolved.category.rawValue,
@@ -776,11 +948,11 @@ struct MenuBarQuickAccessView: View {
             timestamp: Date(),
             fromUnitID: resolved.fromUnit.id,
             toUnitID: resolved.toUnit.id,
-            storageModeRawValue: resolved.storageMode.rawValue
+            storageModeRawValue: resolved.category == .digitalStorage ? resolved.storageMode.rawValue : nil
         )
 
-        let _ = HistoryStorageService.shared.appendHistoryRecord(newRecord)
-        showCopyFeedback("Saved!")
+        let result = HistoryStorageService.shared.appendHistoryRecord(newRecord)
+        showCopyFeedback(result.didInsert ? "Saved!" : "Already saved!")
     }
 
     private func formatNumericValue(_ rawValue: Double) -> String {
@@ -788,28 +960,50 @@ struct MenuBarQuickAccessView: View {
     }
 
     private func formatEditableNumericValue(_ rawValue: Double) -> String {
+        guard rawValue.isFinite else { return "" }
+
         let cleaned = UnitConversionService.shared.cleanFloatingPointNoise(rawValue)
         let value = (cleaned == 0.0) ? 0.0 : cleaned
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        if abs(value) >= 1e12 || (abs(value) > 0 && abs(value) < 1e-4) {
-            formatter.numberStyle = .scientific
-            formatter.maximumFractionDigits = 6
-            formatter.exponentSymbol = "e"
-        } else {
-            formatter.numberStyle = .decimal
-            formatter.usesGroupingSeparator = false
-            formatter.minimumFractionDigits = 0
-            formatter.maximumFractionDigits = 6
+        let posixLocale = Locale(identifier: "en_US_POSIX")
+
+        if abs(value) >= 1e12 || (abs(value) > 0 && abs(value) < 1e-6) {
+            let raw = String(format: "%.8e", locale: posixLocale, value).lowercased()
+            guard let eIndex = raw.firstIndex(of: "e") else { return raw }
+            var mantissa = String(raw[..<eIndex])
+            let exponent = raw[raw.index(after: eIndex)...]
+            if mantissa.contains(".") {
+                while mantissa.hasSuffix("0") {
+                    mantissa.removeLast()
+                }
+                if mantissa.hasSuffix(".") {
+                    mantissa.removeLast()
+                }
+            }
+            return "\(mantissa)e\(exponent)"
         }
-        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+
+        let formatter = NumberFormatter()
+        formatter.locale = posixLocale
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        formatter.decimalSeparator = "."
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = 8
+
+        let formatted = formatter.string(from: NSNumber(value: value)) ?? String(value)
+        if formatted.hasSuffix(".0") {
+            return String(formatted.dropLast(2))
+        }
+        return formatted
     }
 
     private static func normalizeFeetInchesQuotes(_ input: String) -> String {
         input
             .replacingOccurrences(of: "’", with: "'")
+            .replacingOccurrences(of: "‘", with: "'")
             .replacingOccurrences(of: "′", with: "'")
             .replacingOccurrences(of: "”", with: "\"")
+            .replacingOccurrences(of: "“", with: "\"")
             .replacingOccurrences(of: "″", with: "\"")
     }
 
@@ -1066,6 +1260,9 @@ struct MenuBarQuickAccessView: View {
     // MARK: - Actions
 
     private func regenerateQRCode() {
+        qrRenderTask?.cancel()
+        qrRenderTask = nil
+
         qrGenerationCounter += 1
         let currentGeneration = qrGenerationCounter
 
@@ -1083,21 +1280,65 @@ struct MenuBarQuickAccessView: View {
             return
         }
 
-        qrErrorMessage = nil
-        let payload = qrInputText
+        guard let job = QRCodeService.shared.prepareRenderJob(
+            payload: qrInputText,
+            correctionLevel: .medium,
+            foregroundColor: .black,
+            backgroundColor: .white,
+            dimension: 512,
+            margin: 2,
+            logo: nil
+        ) else {
+            qrImage = nil
+            qrErrorMessage = "Unable to generate QR code for current input"
+            return
+        }
 
-        Task {
-            let result = QRCodeService.shared.generate(
-                payload: payload,
-                correctionLevel: .medium,
-                foregroundColor: .black,
-                backgroundColor: .white,
-                dimension: 512,
-                margin: 2,
-                logo: nil
-            )
-            guard qrGenerationCounter == currentGeneration else { return }
-            qrImage = result.image
+        qrErrorMessage = nil
+
+        qrRenderTask = Task { @MainActor in
+            let workerTask = Task.detached(priority: .userInitiated) { () -> CGImage? in
+                guard !Task.isCancelled else { return nil }
+                let matrix = QRCodeService.extractPDFQRMatrix(
+                    payload: job.payload,
+                    correctionLevel: job.correctionLevel,
+                    hasCenterMark: job.centerMark != nil,
+                    autoBoostErrorCorrection: job.autoBoostErrorCorrection
+                )
+                guard !Task.isCancelled, !matrix.isEmpty else { return nil }
+                return QRCodeService.renderCGImageCore(
+                    matrix: matrix,
+                    foregroundRGBA: job.foregroundRGBA,
+                    backgroundRGBA: job.backgroundRGBA,
+                    gradientEndRGBA: job.gradientEndRGBA,
+                    captionRGBA: job.captionRGBA,
+                    pixelDimension: job.pixelDimension,
+                    margin: job.margin,
+                    centerMark: job.centerMark,
+                    caption: job.caption,
+                    style: job.style,
+                    geometry: job.geometry
+                )
+            }
+
+            let cgImage = await withTaskCancellationHandler {
+                await workerTask.value
+            } onCancel: {
+                workerTask.cancel()
+            }
+
+            guard !Task.isCancelled, qrGenerationCounter == currentGeneration else { return }
+
+            if let cgImage {
+                qrImage = NSImage(
+                    cgImage: cgImage,
+                    size: NSSize(width: cgImage.width, height: cgImage.height)
+                )
+                qrErrorMessage = nil
+            } else {
+                qrImage = nil
+                qrErrorMessage = "Unable to generate QR code for current input"
+            }
         }
     }
 

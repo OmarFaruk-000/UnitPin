@@ -12,6 +12,7 @@ struct UnitConverterHeroCard: View {
     let onSaveToHistory: () -> Void
     let onTogglePin: () -> Void
     let onInvalidInput: () -> Void
+    var onSwapUnits: (() -> Void)? = nil
 
     @State private var fromText: String = ""
     @State private var lastValidFromText: String = ""
@@ -188,9 +189,7 @@ struct UnitConverterHeroCard: View {
                 Spacer(minLength: 4)
 
                 Picker("From Unit", selection: $viewModel.fromUnitIndex) {
-                    ForEach(Array(viewModel.currentUnits.enumerated()), id: \.offset) { index, unit in
-                        Text(unit.name).tag(index)
-                    }
+                    unitPickerOptions
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
@@ -203,9 +202,9 @@ struct UnitConverterHeroCard: View {
                     .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
                     .textFieldStyle(.plain)
 
-                if !viewModel.fromValueString.isEmpty && viewModel.fromValueString != "0" {
+                if (!viewModel.fromValueString.isEmpty && viewModel.fromValueString != "0") || viewModel.activeInputSide == .target {
                     Button {
-                        viewModel.fromValueString = "0"
+                        viewModel.clearSourceToZero()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 15))
@@ -245,7 +244,11 @@ struct UnitConverterHeroCard: View {
     private var swapButton: some View {
         let isDisabled = viewModel.fromUnitIndex == viewModel.toUnitIndex
         return Button {
-            viewModel.swapUnits()
+            if let onSwapUnits {
+                onSwapUnits()
+            } else {
+                viewModel.swapUnits()
+            }
         } label: {
             Image(systemName: "arrow.left.arrow.right")
                 .font(.system(size: 15, weight: .semibold))
@@ -289,9 +292,7 @@ struct UnitConverterHeroCard: View {
                 Spacer(minLength: 4)
 
                 Picker("To Unit", selection: $viewModel.toUnitIndex) {
-                    ForEach(Array(viewModel.currentUnits.enumerated()), id: \.offset) { index, unit in
-                        Text(unit.name).tag(index)
-                    }
+                    unitPickerOptions
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
@@ -445,11 +446,38 @@ struct UnitConverterHeroCard: View {
         }
     }
 
+    @ViewBuilder
+    private var unitPickerOptions: some View {
+        let units = viewModel.currentUnits
+        if viewModel.selectedCategory == .digitalStorage, units.count > 7 {
+            let primaryTitle = viewModel.digitalStorageMode.rawValue
+            let alternateTitle = (viewModel.digitalStorageMode == .siDecimal
+                ? DigitalStorageMode.binaryIEC
+                : DigitalStorageMode.siDecimal).rawValue
+
+            Section(primaryTitle) {
+                ForEach(0..<7, id: \.self) { index in
+                    Text(units[index].name).tag(index)
+                }
+            }
+
+            Section(alternateTitle) {
+                ForEach(7..<units.count, id: \.self) { index in
+                    Text(units[index].name).tag(index)
+                }
+            }
+        } else {
+            ForEach(Array(units.enumerated()), id: \.offset) { index, unit in
+                Text(unit.name).tag(index)
+            }
+        }
+    }
+
     private func typographyBaseLabel(_ value: Double) -> String {
         if value.truncatingRemainder(dividingBy: 1.0) == 0 {
             return "\(Int(value)) px"
         }
-        return String(format: "%.1f px", value)
+        return String(format: "%.1f px", locale: Locale(identifier: "en_US_POSIX"), value)
     }
 
     // MARK: - Live Input Buffering & Validation
@@ -500,6 +528,7 @@ struct UnitConverterHeroCard: View {
             return true
         }
 
+        var previousNonWhitespace: Character?
         var lastNonWhitespace: Character?
 
         for character in text {
@@ -508,22 +537,32 @@ struct UnitConverterHeroCard: View {
             }
 
             if isASCIIDigit(character) {
+                previousNonWhitespace = lastNonWhitespace
                 lastNonWhitespace = character
                 continue
             }
 
             switch character {
             case ".", ",", "+", "-", "−", "*", "×", "/", "÷", "^", "(", ")":
+                previousNonWhitespace = lastNonWhitespace
                 lastNonWhitespace = character
             case "e", "E":
-                guard let previous = lastNonWhitespace, isASCIIDigit(previous) else {
+                guard let previous = lastNonWhitespace else {
                     return false
                 }
+                let isAfterDigit = isASCIIDigit(previous)
+                let isAfterDigitThenDecimal = (previous == ".")
+                    && (previousNonWhitespace.map(isASCIIDigit) ?? false)
+                guard isAfterDigit || isAfterDigitThenDecimal else {
+                    return false
+                }
+                previousNonWhitespace = lastNonWhitespace
                 lastNonWhitespace = character
             case "'", "\"", "\u{2018}", "\u{2019}", "\u{201C}", "\u{201D}", "\u{2032}", "\u{2033}":
                 guard allowsFeetInches else {
                     return false
                 }
+                previousNonWhitespace = lastNonWhitespace
                 lastNonWhitespace = character
             default:
                 return false
