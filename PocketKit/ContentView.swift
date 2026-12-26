@@ -8,9 +8,73 @@
 import SwiftUI
 import AppKit
 
+/// Deterministic one-shot handoff for navigating a newly opened main window
+/// (e.g. when launching from `MenuBarQuickAccessView` while no main window
+/// exists), eliminating fragile post-open timer delays.
+@MainActor
+enum PendingWindowNavigationStore {
+    private static var pendingTool: ToolSection?
+    private static var pendingDeveloperTool: DeveloperTool?
+
+    static func enqueue(tool: ToolSection, developerTool: DeveloperTool? = nil) {
+        pendingTool = tool
+        pendingDeveloperTool = developerTool
+    }
+
+    static func consume() -> (tool: ToolSection, developerTool: DeveloperTool?)? {
+        guard let tool = pendingTool else { return nil }
+        let devTool = pendingDeveloperTool
+        pendingTool = nil
+        pendingDeveloperTool = nil
+        return (tool, devTool)
+    }
+
+    static func clear() {
+        pendingTool = nil
+        pendingDeveloperTool = nil
+    }
+}
+
+@MainActor
+private final class WeakHostingWindowRef {
+    weak var window: NSWindow?
+}
+
+private struct HostingWindowReader: NSViewRepresentable {
+    let windowRef: WeakHostingWindowRef
+
+    func makeNSView(context: Context) -> HostingWindowReaderNSView {
+        let view = HostingWindowReaderNSView()
+        view.windowRef = windowRef
+        return view
+    }
+
+    func updateNSView(_ nsView: HostingWindowReaderNSView, context: Context) {
+        nsView.windowRef = windowRef
+        if let window = nsView.window {
+            windowRef.window = window
+        }
+    }
+}
+
+@MainActor
+private final class HostingWindowReaderNSView: NSView {
+    weak var windowRef: WeakHostingWindowRef?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        windowRef?.window = window
+    }
+}
+
 struct ContentView: View {
     @State private var selectedDestination: SidebarDestination = .tool(.qrCode)
     @State private var commandTarget: ToolSection?
+    @State private var hostingWindowRef = WeakHostingWindowRef()
 
     // Always start with sidebar collapsed (.detailOnly)
     @State private var columnVisibility: NavigationSplitViewVisibility = .detailOnly
@@ -57,6 +121,7 @@ struct ContentView: View {
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         }
         .frame(minWidth: 1040, minHeight: 730)
+        .background(HostingWindowReader(windowRef: hostingWindowRef))
         .dismissTextFocusOnOutsideClick()
         .onAppear {
             // One-time cleanup of legacy persisted disclosure defaults from
@@ -64,8 +129,24 @@ struct ContentView: View {
             for key in ["sidebar.devToolsExpanded", "sidebar.jsonExpanded", "sidebar.base64Expanded", "sidebar.urlExpanded"] {
                 UserDefaults.standard.removeObject(forKey: key)
             }
+            if let pending = PendingWindowNavigationStore.consume() {
+                selectedDestination = .tool(pending.tool)
+                if let devTool = pending.developerTool {
+                    devToolsViewModel.selectTool(devTool)
+                }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("NavigateToTool"))) { notification in
+            let frontmostMain = NSApp.orderedWindows.first { window in
+                !(window is NSPanel) && window.canBecomeMain && window.isVisible
+            }
+            guard Self.shouldHandleToolNavigation(
+                notificationObject: notification.object,
+                hostingWindow: hostingWindowRef.window,
+                frontmostMainWindow: frontmostMain
+            ) else {
+                return
+            }
             if let tool = notification.userInfo?["tool"] as? ToolSection {
                 commandTarget = tool
             }
@@ -613,6 +694,24 @@ struct ContentView: View {
         case .unitConverter: UnitConverterView(viewModel: unitViewModel)
         case .textTools: DeveloperToolsStudioView(workspace: devToolsViewModel)
         }
+    }
+
+    /// Determines whether this `ContentView` instance should act on an incoming
+    /// `NavigateToTool` notification so multi-window sessions only mutate the
+    /// intended/active window.
+    static func shouldHandleToolNavigation(
+        notificationObject: Any?,
+        hostingWindow: NSWindow?,
+        frontmostMainWindow: NSWindow?
+    ) -> Bool {
+        if let targetWindow = notificationObject as? NSWindow {
+            return hostingWindow === targetWindow
+        }
+        guard let hostingWindow else { return false }
+        if hostingWindow.isKeyWindow || hostingWindow.isMainWindow {
+            return true
+        }
+        return frontmostMainWindow === hostingWindow
     }
 }
 
@@ -1186,46 +1285,6 @@ private struct DevToolItemRowView: View {
         .accessibilityLabel("\(tool.rawValue) developer tool")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
-}
-
-struct SidebarRowView: View {
-    let tool: ToolSection
-    let isSelected: Bool
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: tool.icon).font(.system(size: 14))
-                Text(tool.rawValue)
-                    .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.controlMedium)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.9)
-                Spacer()
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
-        }
-        .buttonStyle(.plain)
-        .foregroundColor(isSelected ? .white : .primary)
-        .onHover { isHovered = $0 }
-    }
-}
-
-struct WindowConfigurator: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async {
-            if let window = view.window {
-                window.styleMask.insert(.fullSizeContentView)
-                window.titlebarAppearsTransparent = true
-            }
-        }
-        return view
-    }
-    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 #Preview {

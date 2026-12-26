@@ -62,23 +62,20 @@ struct CopyButton: View {
     var label: String = "Copy"
 
     @State private var copied: Bool = false
+    @State private var resetTask: Task<Void, Never>?
+
+    private var hasCopyableContent: Bool {
+        if imageToCopy != nil {
+            return true
+        }
+        if let text = textToCopy, !text.isEmpty {
+            return true
+        }
+        return false
+    }
 
     var body: some View {
-        Button(action: {
-            if let image = imageToCopy {
-                PasteboardHelper.copy(image: image)
-            } else if let text = textToCopy {
-                PasteboardHelper.copy(text: text)
-            }
-            withAnimation(.spring()) {
-                copied = true
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                withAnimation(.spring()) {
-                    copied = false
-                }
-            }
-        }) {
+        Button(action: triggerCopy) {
             HStack(spacing: 6) {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     .foregroundColor(copied ? .green : .primary)
@@ -89,6 +86,35 @@ struct CopyButton: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.bordered)
-        .disabled(textToCopy == nil && imageToCopy == nil)
+        .disabled(!hasCopyableContent)
+        .onDisappear {
+            resetTask?.cancel()
+            resetTask = nil
+            copied = false
+        }
+    }
+
+    private func triggerCopy() {
+        if let image = imageToCopy {
+            PasteboardHelper.copy(image: image)
+        } else if let text = textToCopy, !text.isEmpty {
+            PasteboardHelper.copy(text: text)
+        } else {
+            return
+        }
+
+        resetTask?.cancel()
+        withAnimation(.spring()) {
+            copied = true
+        }
+
+        resetTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring()) {
+                copied = false
+            }
+            resetTask = nil
+        }
     }
 }

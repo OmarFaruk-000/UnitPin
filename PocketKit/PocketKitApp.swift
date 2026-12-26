@@ -5,6 +5,7 @@
 //  Created by Md. Omar Faruk on 12/6/26.
 //
 
+import AppKit
 import SwiftUI
 
 @main
@@ -25,15 +26,16 @@ struct PocketKitApp: App {
             SidebarCommands()
             QRStudioCommands()
             UnitConverterCommands()
+            DeveloperToolsCommands()
             CommandMenu("Tools") {
                 Button("QR Code Studio") {
-                    NotificationCenter.default.post(name: Notification.Name("NavigateToTool"), object: nil, userInfo: ["tool": ToolSection.qrCode])
+                    postToolNavigation(.qrCode)
                 }.keyboardShortcut("1", modifiers: .command)
                 Button("Smart Unit Converter") {
-                    NotificationCenter.default.post(name: Notification.Name("NavigateToTool"), object: nil, userInfo: ["tool": ToolSection.unitConverter])
+                    postToolNavigation(.unitConverter)
                 }.keyboardShortcut("2", modifiers: .command)
                 Button("Developer Tools") {
-                    NotificationCenter.default.post(name: Notification.Name("NavigateToTool"), object: nil, userInfo: ["tool": ToolSection.textTools])
+                    postToolNavigation(.textTools)
                 }.keyboardShortcut("3", modifiers: .command)
             }
         }
@@ -58,11 +60,21 @@ struct PocketKitApp: App {
         }
         .menuBarExtraStyle(.window)
     }
+
+    private func postToolNavigation(_ tool: ToolSection) {
+        let activeWindow = NSApp.keyWindow ?? NSApp.mainWindow
+        NotificationCenter.default.post(
+            name: Notification.Name("NavigateToTool"),
+            object: activeWindow,
+            userInfo: ["tool": tool]
+        )
+    }
 }
 
 private struct QRStudioCommands: Commands {
     @FocusedValue(\.qrStudioCommandTarget) private var target
     @FocusedValue(\.unitConverterCommandTarget) private var unitTarget
+    @FocusedValue(\.developerToolsCommandTarget) private var devToolsTarget
 
     private var canExportOrPrint: Bool {
         target?.canExportOrPrint ?? false
@@ -126,6 +138,11 @@ private struct QRStudioCommands: Commands {
                 }
                 .keyboardShortcut("c", modifiers: [.command, .option])
                 .disabled(!unitTarget.canCopyResult)
+            } else if let devToolsTarget {
+                Button("Smart Paste from Clipboard") {
+                    devToolsTarget.smartPasteFromClipboard()
+                }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
             } else {
                 Button("Copy QR Image") {
                     target?.copyQRImage()
@@ -156,6 +173,11 @@ private struct QRStudioCommands: Commands {
                     unitTarget.toggleHistory()
                 }
                 .keyboardShortcut("y", modifiers: .command)
+            } else if let devToolsTarget {
+                Button("Show Developer History") {
+                    devToolsTarget.toggleHistory()
+                }
+                .keyboardShortcut("y", modifiers: .command)
             } else {
                 Button("Show QR History") {
                     target?.viewModel?.toggleHistoryPopover()
@@ -172,49 +194,134 @@ private struct UnitConverterCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Converter") {
-            Button("Focus Smart Quick Bar") {
-                unitTarget?.focusSmartBar()
+            if let unitTarget {
+                Button("Focus Smart Quick Bar") {
+                    unitTarget.focusSmartBar()
+                }
+                .keyboardShortcut("k", modifiers: .command)
+
+                Button("Swap Units") {
+                    unitTarget.swapUnits()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(!unitTarget.canSwap)
+
+                Button("Pin / Unpin Current Pair") {
+                    unitTarget.togglePin()
+                }
+                .keyboardShortcut("d", modifiers: .command)
+
+                Divider()
+
+                Button("Show Pinned Pairs") {
+                    unitTarget.toggleFavorites()
+                }
+                .keyboardShortcut("p", modifiers: [.command, .option])
+
+                Button("Unit Converter Guide") {
+                    unitTarget.toggleGuide()
+                }
+                .keyboardShortcut("g", modifiers: [.command, .option])
+
+                Divider()
+
+                Button("Undo Conversion") {
+                    unitTarget.undo()
+                }
+                .disabled(!unitTarget.canUndo)
+
+                Button("Redo Conversion") {
+                    unitTarget.redo()
+                }
+                .disabled(!unitTarget.canRedo)
+            } else {
+                // Omit keyboard shortcuts while Unit Converter is inactive so
+                // disabled items (especially ⌘K, ⌘D, ⌥⌘G) never hijack active
+                // shortcuts in Developer Tools or QR Code Studio.
+                Button("Focus Smart Quick Bar") {}
+                    .disabled(true)
+
+                Button("Swap Units") {}
+                    .disabled(true)
+
+                Button("Pin / Unpin Current Pair") {}
+                    .disabled(true)
+
+                Divider()
+
+                Button("Show Pinned Pairs") {}
+                    .disabled(true)
+
+                Button("Unit Converter Guide") {}
+                    .disabled(true)
+
+                Divider()
+
+                Button("Undo Conversion") {}
+                    .disabled(true)
+
+                Button("Redo Conversion") {}
+                    .disabled(true)
             }
-            .keyboardShortcut("k", modifiers: .command)
-            .disabled(unitTarget == nil)
+        }
+    }
+}
 
-            Button("Swap Units") {
-                unitTarget?.swapUnits()
+private struct DeveloperToolsCommands: Commands {
+    @FocusedValue(\.developerToolsCommandTarget) private var devToolsTarget
+
+    var body: some Commands {
+        CommandMenu("Developer") {
+            if let devToolsTarget {
+                Button("Focus Quick Jump") {
+                    devToolsTarget.focusQuickJump()
+                }
+                .keyboardShortcut("k", modifiers: .command)
+
+                Button("Smart Paste from Clipboard") {
+                    devToolsTarget.smartPasteFromClipboard()
+                }
+
+                Button("Pin / Unpin Current Tool") {
+                    devToolsTarget.togglePin()
+                }
+                .keyboardShortcut("d", modifiers: .command)
+
+                Divider()
+
+                Button("Show Developer History") {
+                    devToolsTarget.toggleHistory()
+                }
+
+                Button("Show Snippets") {
+                    devToolsTarget.toggleSnippets()
+                }
+
+                Button("Developer Tools Guide") {
+                    devToolsTarget.toggleGuide()
+                }
+                .keyboardShortcut("g", modifiers: [.command, .option])
+            } else {
+                Button("Focus Quick Jump") {}
+                    .disabled(true)
+
+                Button("Smart Paste from Clipboard") {}
+                    .disabled(true)
+
+                Button("Pin / Unpin Current Tool") {}
+                    .disabled(true)
+
+                Divider()
+
+                Button("Show Developer History") {}
+                    .disabled(true)
+
+                Button("Show Snippets") {}
+                    .disabled(true)
+
+                Button("Developer Tools Guide") {}
+                    .disabled(true)
             }
-            .keyboardShortcut("s", modifiers: [.command, .shift])
-            .disabled(unitTarget == nil || !(unitTarget?.canSwap ?? false))
-
-            Button("Pin / Unpin Current Pair") {
-                unitTarget?.togglePin()
-            }
-            .keyboardShortcut("d", modifiers: .command)
-            .disabled(unitTarget == nil)
-
-            Divider()
-
-            Button("Show Pinned Pairs") {
-                unitTarget?.toggleFavorites()
-            }
-            .keyboardShortcut("p", modifiers: [.command, .option])
-            .disabled(unitTarget == nil)
-
-            Button("Unit Converter Guide") {
-                unitTarget?.toggleGuide()
-            }
-            .keyboardShortcut("g", modifiers: [.command, .option])
-            .disabled(unitTarget == nil)
-
-            Divider()
-
-            Button("Undo Conversion") {
-                unitTarget?.undo()
-            }
-            .disabled(unitTarget == nil || !(unitTarget?.canUndo ?? false))
-
-            Button("Redo Conversion") {
-                unitTarget?.redo()
-            }
-            .disabled(unitTarget == nil || !(unitTarget?.canRedo ?? false))
         }
     }
 }
