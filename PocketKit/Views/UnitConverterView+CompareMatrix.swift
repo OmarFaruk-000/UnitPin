@@ -26,20 +26,28 @@ struct UnitCompareMatrixView: View {
             units.enumerated().map { ($0.element.id, ($0.offset, $0.element)) },
             uniquingKeysWith: { first, _ in first }
         )
-        let unitsByName: [String: (index: Int, unit: NamedDimension)] = Dictionary(
-            units.enumerated().map { ($0.element.name, ($0.offset, $0.element)) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        var unitsByName: [String: (index: Int, unit: NamedDimension)]?
         let query = trimmedSearchText
 
         return viewModel.allConversions.compactMap { converted in
-            guard let match = converted.unitID.flatMap({ unitsByID[$0] }) ?? unitsByName[converted.name] else {
+            let match: (index: Int, unit: NamedDimension)?
+            if let unitID = converted.unitID, let idMatch = unitsByID[unitID] {
+                match = idMatch
+            } else {
+                if unitsByName == nil {
+                    unitsByName = Dictionary(
+                        units.enumerated().map { ($0.element.name, ($0.offset, $0.element)) },
+                        uniquingKeysWith: { first, _ in first }
+                    )
+                }
+                match = unitsByName?[converted.name]
+            }
+
+            guard let match else {
                 return nil
             }
             if !query.isEmpty {
-                let matchesName = match.unit.name.localizedCaseInsensitiveContains(query)
-                let matchesSymbol = match.unit.symbol.localizedCaseInsensitiveContains(query)
-                guard matchesName || matchesSymbol else { return nil }
+                guard Self.matchesFilter(match.unit, query: query) else { return nil }
             }
             return CompareUnitItem(
                 id: match.unit.id,
@@ -50,6 +58,31 @@ struct UnitCompareMatrixView: View {
                 isTarget: match.index == viewModel.toUnitIndex
             )
         }
+    }
+
+    nonisolated static func matchesFilter(_ unit: NamedDimension, query: String) -> Bool {
+        let normalizedQuery = normalizedFilterToken(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !normalizedQuery.isEmpty else {
+            return true
+        }
+
+        if normalizedFilterToken(unit.name).contains(normalizedQuery) {
+            return true
+        }
+        if normalizedFilterToken(unit.symbol).contains(normalizedQuery) {
+            return true
+        }
+        return unit.aliases.contains { alias in
+            normalizedFilterToken(alias).contains(normalizedQuery)
+        }
+    }
+
+    nonisolated private static func normalizedFilterToken(_ text: String) -> String {
+        text.lowercased()
+            .replacingOccurrences(of: "\u{03BC}", with: "\u{00B5}")
+            .replacingOccurrences(of: "℃", with: "°c")
+            .replacingOccurrences(of: "℉", with: "°f")
+            .replacingOccurrences(of: "º", with: "°")
     }
 
     var body: some View {
@@ -223,16 +256,6 @@ private struct UnitCompareCard: View {
         item.isSource || item.isTarget
     }
 
-    private var cleanUnitName: String {
-        let trimmed = item.unit.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasSuffix(")"),
-              let openParen = trimmed.lastIndex(of: "(") else {
-            return trimmed
-        }
-        let stripped = trimmed[..<openParen].trimmingCharacters(in: .whitespacesAndNewlines)
-        return stripped.isEmpty ? trimmed : stripped
-    }
-
     private var storageStandardTag: String? {
         if item.unit.id.hasSuffix("_si") {
             return "SI"
@@ -246,7 +269,7 @@ private struct UnitCompareCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 6) {
-                Text(cleanUnitName)
+                Text(ConversionRecord.displayUnitName(for: item.unit.name))
                     .font(.system(size: 13.5, weight: .semibold))
                     .lineLimit(1)
 
@@ -298,6 +321,7 @@ private struct UnitCompareCard: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
+                .disabled(item.formattedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .help("Copy \(item.unit.name) value")
 
                 Button {

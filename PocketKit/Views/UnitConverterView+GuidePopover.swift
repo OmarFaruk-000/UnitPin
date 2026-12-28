@@ -11,6 +11,7 @@ struct UnitGuidePopoverView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var sheetSize: CGSize
+    @State private var windowTracker = GuideSheetWindowTracker()
 
     @MainActor
     init() {
@@ -75,41 +76,48 @@ struct UnitGuidePopoverView: View {
             Divider()
                 .opacity(colorScheme == .dark ? 0.5 : 0.7)
 
-            HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: isCompact ? 12 : 14) {
-                    smartQuickBarCard
-                    inlineMathCard
-                    keyboardShortcutsCard
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            ScrollView(.vertical) {
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(alignment: .leading, spacing: isCompact ? 12 : 14) {
+                        smartQuickBarCard
+                        inlineMathCard
+                        keyboardShortcutsCard
+                    }
+                    .frame(maxWidth: .infinity, alignment: .top)
 
-                VStack(alignment: .leading, spacing: isCompact ? 12 : 14) {
-                    standardsAndNotationCard
-                    metricPrefixesCard
+                    VStack(alignment: .leading, spacing: isCompact ? 12 : 14) {
+                        standardsAndNotationCard
+                        metricPrefixesCard
+                    }
+                    .frame(maxWidth: .infinity, alignment: .top)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.horizontal, 18)
+                .padding(.vertical, isCompact ? 14 : 18)
+                .frame(maxWidth: .infinity, alignment: .top)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, isCompact ? 14 : 18)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: sheetSize.width, height: sheetSize.height)
         .background(Color(nsColor: .windowBackgroundColor))
+        .background(
+            GuideSheetParentWindowAccessor { sheetWindow, parentWindow in
+                handleResolvedWindows(sheetWindow: sheetWindow, parentWindow: parentWindow)
+            }
+        )
         .onAppear {
             refreshSheetSize()
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { _ in
-            refreshSheetSize()
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { notification in
+            handleWindowDidResize(notification)
         }
     }
 
     // MARK: - Responsive Window Sizing
 
-    @MainActor
-    private static func computeSheetSize() -> CGSize {
-        guard let parent = NSApp.keyWindow?.sheetParent?.contentLayoutRect.size
-            ?? NSApp.keyWindow?.contentLayoutRect.size
-            ?? NSApp.mainWindow?.contentLayoutRect.size else {
+    nonisolated static func computeSheetSize(forParentSize parentSize: CGSize?) -> CGSize {
+        guard let parent = parentSize,
+              parent.width.isFinite, parent.height.isFinite,
+              parent.width > 0, parent.height > 0 else {
             return CGSize(width: 740, height: 670)
         }
 
@@ -121,8 +129,61 @@ struct UnitGuidePopoverView: View {
         return CGSize(width: width.rounded(), height: height.rounded())
     }
 
+    @MainActor
+    private static func computeSheetSize(parentWindow: NSWindow? = nil) -> CGSize {
+        let parentSize: CGSize?
+        if let parentWindow {
+            let hostWindow = parentWindow.sheetParent ?? parentWindow
+            parentSize = hostWindow.contentLayoutRect.size
+        } else {
+            let app: NSApplication? = NSApp
+            let fallbackWindow = app?.mainWindow.map { $0.sheetParent ?? $0 }
+                ?? app?.keyWindow?.sheetParent
+            parentSize = fallbackWindow?.contentLayoutRect.size
+        }
+        return computeSheetSize(forParentSize: parentSize)
+    }
+
+    private func handleResolvedWindows(sheetWindow: NSWindow, parentWindow: NSWindow) {
+        let previousParent = windowTracker.parentWindow
+        windowTracker.sheetWindow = sheetWindow
+        windowTracker.parentWindow = parentWindow
+        if parentWindow !== previousParent {
+            Task { @MainActor in
+                refreshSheetSize()
+            }
+        }
+    }
+
+    private func handleWindowDidResize(_ notification: Notification) {
+        if let sheetWindow = windowTracker.sheetWindow,
+           let attachedParent = sheetWindow.sheetParent,
+           windowTracker.parentWindow !== attachedParent {
+            windowTracker.parentWindow = attachedParent
+        }
+
+        guard let resizedWindow = notification.object as? NSWindow,
+              let parentWindow = windowTracker.parentWindow,
+              resizedWindow === parentWindow,
+              resizedWindow !== windowTracker.sheetWindow else {
+            return
+        }
+        refreshSheetSize()
+    }
+
     private func refreshSheetSize() {
-        let nextSize = Self.computeSheetSize()
+        let effectiveParent: NSWindow?
+        if let sheetWindow = windowTracker.sheetWindow,
+           let attachedParent = sheetWindow.sheetParent {
+            effectiveParent = attachedParent
+        } else if let parentWindow = windowTracker.parentWindow,
+                  parentWindow !== windowTracker.sheetWindow || windowTracker.sheetWindow?.isSheet != true {
+            effectiveParent = parentWindow
+        } else {
+            effectiveParent = nil
+        }
+
+        let nextSize = Self.computeSheetSize(parentWindow: effectiveParent)
         if abs(nextSize.width - sheetSize.width) > 0.5 || abs(nextSize.height - sheetSize.height) > 0.5 {
             sheetSize = nextSize
         }
@@ -164,7 +225,7 @@ struct UnitGuidePopoverView: View {
                             .minimumScaleFactor(0.86)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
@@ -206,10 +267,10 @@ struct UnitGuidePopoverView: View {
                                 .minimumScaleFactor(0.86)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
     }
@@ -218,30 +279,22 @@ struct UnitGuidePopoverView: View {
 
     private var standardsAndNotationCard: some View {
         guideCard(icon: "slider.horizontal.3", title: "Standards & Notation") {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: isCompact ? 7 : 10) {
                 standardRow(
                     title: "SI (1000) vs IEC (1024)",
                     detail: "SI uses decimal powers of 10 (1 KB = 1,000 B, drives & Finder). IEC uses binary powers of 2 (1 KiB = 1,024 B, RAM & OS)."
                 )
 
-                Spacer(minLength: isCompact ? 5 : 10)
-
                 Divider()
                     .opacity(colorScheme == .dark ? 0.4 : 0.6)
-
-                Spacer(minLength: isCompact ? 5 : 10)
 
                 standardRow(
                     title: "Automatic Scientific Notation",
                     detail: "Values ≥ 1e12 or tiny decimals below active precision switch automatically (e.g., 1.00e+12, 2.50e-06)."
                 )
 
-                Spacer(minLength: isCompact ? 5 : 10)
-
                 Divider()
                     .opacity(colorScheme == .dark ? 0.4 : 0.6)
-
-                Spacer(minLength: isCompact ? 5 : 10)
 
                 standardRow(
                     title: "CSS & Print Base rem",
@@ -274,7 +327,7 @@ struct UnitGuidePopoverView: View {
                         metricPrefixTile(pair.leading)
                         metricPrefixTile(pair.trailing)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity)
                 }
             }
         }
@@ -306,7 +359,7 @@ struct UnitGuidePopoverView: View {
         }
         .padding(.horizontal, isCompact ? 8 : 10)
         .padding(.vertical, isCompact ? 5 : 7)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(tokenFillColor)
@@ -342,7 +395,7 @@ struct UnitGuidePopoverView: View {
                             }
                         }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity)
                 }
             }
         }
@@ -374,11 +427,11 @@ struct UnitGuidePopoverView: View {
             }
 
             content()
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .padding(.horizontal, isCompact ? 13 : 15)
         .padding(.vertical, isCompact ? 10 : 14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(
             AdaptiveCardBackground(),
             in: RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -459,3 +512,48 @@ private struct GuideShortcutRow: Identifiable, Sendable {
     let action: String
     let keys: [String]
 }
+// MARK: - Parent Window Accessor
+
+@MainActor
+private final class GuideSheetWindowTracker {
+    weak var sheetWindow: NSWindow?
+    weak var parentWindow: NSWindow?
+}
+
+private struct GuideSheetParentWindowAccessor: NSViewRepresentable {
+    let onResolveWindows: @MainActor (NSWindow, NSWindow) -> Void
+
+    func makeNSView(context: Context) -> GuideSheetParentWindowNSView {
+        let view = GuideSheetParentWindowNSView()
+        view.onResolveWindows = onResolveWindows
+        return view
+    }
+
+    func updateNSView(_ nsView: GuideSheetParentWindowNSView, context: Context) {
+        nsView.onResolveWindows = onResolveWindows
+        nsView.resolveIfPossible()
+    }
+}
+
+private final class GuideSheetParentWindowNSView: NSView {
+    var onResolveWindows: (@MainActor (NSWindow, NSWindow) -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        resolveIfPossible()
+        DispatchQueue.main.async { [weak self] in
+            self?.resolveIfPossible()
+        }
+    }
+
+    func resolveIfPossible() {
+        guard let sheetWindow = window else { return }
+        let resolvedParent = sheetWindow.sheetParent ?? sheetWindow
+        onResolveWindows?(sheetWindow, resolvedParent)
+    }
+}
+

@@ -182,7 +182,7 @@ private struct UnitFavoriteRowCard: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
-                Text("\(Self.cleanUnitName(pair.fromUnitName)) → \(Self.cleanUnitName(pair.toUnitName))")
+                Text("\(ConversionRecord.displayUnitName(for: pair.fromUnitName)) → \(ConversionRecord.displayUnitName(for: pair.toUnitName))")
                     .font(PocketTypography.helper)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -284,16 +284,6 @@ private struct UnitFavoriteRowCard: View {
         }
         return colorScheme == .dark ? Color.white.opacity(0.095) : Color.black.opacity(0.075)
     }
-
-    private static func cleanUnitName(_ rawUnitName: String) -> String {
-        let trimmed = rawUnitName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasSuffix(")"),
-              let openParenIndex = trimmed.lastIndex(of: "(") else {
-            return trimmed
-        }
-        let cleaned = trimmed[..<openParenIndex].trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? trimmed : cleaned
-    }
 }
 
 // MARK: - Compact Row Action Button
@@ -326,6 +316,7 @@ private struct UnitFavoriteIconButton: View {
             isHovered = hovering
         }
         .help(helpText)
+        .accessibilityLabel(helpText)
     }
 
     private var foregroundColor: Color {
