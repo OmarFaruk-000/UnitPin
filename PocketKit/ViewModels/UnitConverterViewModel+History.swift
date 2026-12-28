@@ -9,6 +9,7 @@ enum UnitSaveHistoryOutcome: Equatable, Sendable {
     case saved(ConversionRecord)
     case duplicate
     case invalid
+    case failed
 }
 
 @MainActor
@@ -29,7 +30,7 @@ extension UnitConverterViewModel {
         }
     }
 
-    /// Captures and prepends the current conversion to `history`, distinguishing between saved, duplicate, and invalid states.
+    /// Captures and prepends the current conversion to `history`, distinguishing between saved, duplicate, invalid, and write-failure states.
     @discardableResult
     func saveCurrentToHistoryOutcome() -> UnitSaveHistoryOutcome {
         guard let record = makeRecord() else {
@@ -37,18 +38,20 @@ extension UnitConverterViewModel {
         }
 
         if persistsChanges {
-            let result = storage.appendHistoryRecord(record)
-            history = result.history
-            return result.didInsert ? .saved(record) : .duplicate
+            guard ensureHistoryStoreReadyForWrite() else {
+                return .failed
+            }
+            do {
+                let result = try storage.appendHistoryRecordThrowing(record, originID: instanceOriginID)
+                history = result.history
+                return result.didInsert ? .saved(record) : .duplicate
+            } catch {
+                return .failed
+            }
         }
 
         if let latest = history.first,
-           latest.category == record.category,
-           latest.fromValue == record.fromValue,
-           latest.fromUnit == record.fromUnit,
-           latest.toValue == record.toValue,
-           latest.toUnit == record.toUnit,
-           latest.storageModeRawValue == record.storageModeRawValue {
+           HistoryStorageService.isConsecutiveDuplicate(record, of: latest) {
             return .duplicate
         }
 
@@ -61,49 +64,102 @@ extension UnitConverterViewModel {
     }
 
     /// Captures and prepends the current conversion to `history`, skipping consecutive identical entries.
-    /// Returns the newly inserted record, or `nil` if the current conversion is invalid or a duplicate of the top entry.
+    /// Returns the newly inserted record, or `nil` if the current conversion is invalid, duplicate, or fails to persist.
     @discardableResult
     func saveCurrentToHistory() -> ConversionRecord? {
         switch saveCurrentToHistoryOutcome() {
         case .saved(let record):
             return record
-        case .duplicate, .invalid:
+        case .duplicate, .invalid, .failed:
             return nil
         }
     }
 
-    func deleteHistoryItem(_ record: ConversionRecord) {
+    @discardableResult
+    func deleteHistoryItem(_ record: ConversionRecord) -> Bool {
         if persistsChanges {
-            history = storage.removeHistoryRecords(ids: [record.id])
-        } else {
-            history.removeAll { $0.id == record.id }
+            guard ensureHistoryStoreReadyForWrite() else {
+                return false
+            }
+            do {
+                let hadRecord = history.contains { $0.id == record.id }
+                let updated = try storage.removeHistoryRecordsThrowing(
+                    ids: [record.id],
+                    originID: instanceOriginID
+                )
+                let didRemove = hadRecord || updated.count < history.count
+                history = updated
+                selectedHistoryIDs.remove(record.id)
+                if history.isEmpty {
+                    isEditingHistory = false
+                }
+                return didRemove
+            } catch {
+                return false
+            }
         }
+
+        let originalCount = history.count
+        history.removeAll { $0.id == record.id }
         selectedHistoryIDs.remove(record.id)
         if history.isEmpty {
             isEditingHistory = false
         }
+        return history.count != originalCount
     }
 
-    func deleteSelectedHistory() {
+    @discardableResult
+    func deleteSelectedHistory() -> Bool {
         let idsToRemove = selectedHistoryIDs
-        selectedHistoryIDs.removeAll()
-        if persistsChanges {
-            history = storage.removeHistoryRecords(ids: idsToRemove)
-        } else {
-            history.removeAll { idsToRemove.contains($0.id) }
+        guard !idsToRemove.isEmpty else {
+            return false
         }
+
+        if persistsChanges {
+            guard ensureHistoryStoreReadyForWrite() else {
+                return false
+            }
+            do {
+                let updated = try storage.removeHistoryRecordsThrowing(
+                    ids: idsToRemove,
+                    originID: instanceOriginID
+                )
+                history = updated
+                selectedHistoryIDs.removeAll()
+                if history.isEmpty {
+                    isEditingHistory = false
+                }
+                return true
+            } catch {
+                return false
+            }
+        }
+
+        history.removeAll { idsToRemove.contains($0.id) }
+        selectedHistoryIDs.removeAll()
         if history.isEmpty {
             isEditingHistory = false
         }
+        return true
     }
 
-    func clearHistory() {
+    @discardableResult
+    func clearHistory() -> Bool {
+        if persistsChanges {
+            guard ensureHistoryStoreReadyForWrite() else {
+                return false
+            }
+            do {
+                try storage.saveHistoryThrowing([], originID: instanceOriginID)
+            } catch {
+                return false
+            }
+        }
+
         history.removeAll()
         selectedHistoryIDs.removeAll()
         isEditingHistory = false
-        if persistsChanges {
-            storage.saveHistory(history)
-        }
+        return true
     }
 
     func copyableValue(for record: ConversionRecord) -> String {

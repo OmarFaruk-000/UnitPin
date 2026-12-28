@@ -821,7 +821,7 @@ struct UnitConverterSaveSyncAndHygieneTests {
         switch firstOutcome {
         case .saved:
             firstWasSaved = true
-        case .duplicate, .invalid:
+        case .duplicate, .invalid, .failed:
             firstWasSaved = false
         }
         #expect(firstWasSaved == true)
@@ -837,7 +837,7 @@ struct UnitConverterSaveSyncAndHygieneTests {
         switch thirdOutcome {
         case .saved:
             thirdWasSaved = true
-        case .duplicate, .invalid:
+        case .duplicate, .invalid, .failed:
             thirdWasSaved = false
         }
         #expect(thirdWasSaved == true)
@@ -1755,7 +1755,7 @@ struct UnitConverterFinalPolishPass5RegressionTests {
         switch firstOutcome {
         case .saved:
             firstWasSaved = true
-        case .duplicate, .invalid:
+        case .duplicate, .invalid, .failed:
             firstWasSaved = false
         }
         #expect(firstWasSaved == true)

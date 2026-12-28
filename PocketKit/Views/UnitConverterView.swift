@@ -468,6 +468,8 @@ struct UnitConverterView: View {
             triggerFeedback("Already saved in history")
         case .invalid:
             triggerFeedback("Nothing to save", isError: true)
+        case .failed:
+            triggerFeedback("Couldn't save to history", isError: true)
         }
     }
 

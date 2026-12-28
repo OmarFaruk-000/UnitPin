@@ -24,6 +24,12 @@ extension UnitConverterViewModel {
 
     @discardableResult
     func pinCurrentPair() -> PinnedConversionPair? {
+        if persistsChanges {
+            guard ensureFavoritesStoreReadyForWrite() else {
+                return nil
+            }
+        }
+
         let signature = currentPairSignature
         if let existing = pinnedPairs.first(where: { $0.pairSignature == signature }) {
             return existing
@@ -40,35 +46,71 @@ extension UnitConverterViewModel {
             storageModeRawValue: effectiveFavoriteStorageModeRawValue
         )
 
-        pinnedPairs.insert(pair, at: 0)
+        let updated = [pair] + pinnedPairs
         if persistsChanges {
-            storage.saveFavorites(pinnedPairs)
+            do {
+                try storage.saveFavoritesThrowing(updated, originID: instanceOriginID)
+            } catch {
+                return nil
+            }
         }
 
+        pinnedPairs = updated
         return pair
     }
 
-    func unpinPair(id: UUID) {
-        let originalCount = pinnedPairs.count
-        pinnedPairs.removeAll { $0.id == id }
-        if persistsChanges, pinnedPairs.count != originalCount {
-            storage.saveFavorites(pinnedPairs)
+    @discardableResult
+    func unpinPair(id: UUID) -> Bool {
+        if persistsChanges {
+            guard ensureFavoritesStoreReadyForWrite() else {
+                return false
+            }
         }
+
+        let updated = pinnedPairs.filter { $0.id != id }
+        guard updated.count != pinnedPairs.count else {
+            return false
+        }
+
+        if persistsChanges {
+            do {
+                try storage.saveFavoritesThrowing(updated, originID: instanceOriginID)
+            } catch {
+                return false
+            }
+        }
+
+        pinnedPairs = updated
+        return true
     }
 
-    func unpinPair(_ pair: PinnedConversionPair) {
+    @discardableResult
+    func unpinPair(_ pair: PinnedConversionPair) -> Bool {
         unpinPair(id: pair.id)
     }
 
-    func togglePinCurrentPair() {
+    @discardableResult
+    func togglePinCurrentPair() -> Bool {
+        if persistsChanges {
+            guard ensureFavoritesStoreReadyForWrite() else {
+                return false
+            }
+        }
+
         let signature = currentPairSignature
         if pinnedPairs.contains(where: { $0.pairSignature == signature }) {
-            pinnedPairs.removeAll { $0.pairSignature == signature }
+            let updated = pinnedPairs.filter { $0.pairSignature != signature }
             if persistsChanges {
-                storage.saveFavorites(pinnedPairs)
+                do {
+                    try storage.saveFavoritesThrowing(updated, originID: instanceOriginID)
+                } catch {
+                    return false
+                }
             }
+            pinnedPairs = updated
+            return true
         } else {
-            pinCurrentPair()
+            return pinCurrentPair() != nil
         }
     }
 
@@ -131,18 +173,33 @@ extension UnitConverterViewModel {
         syncPreferencesFromCurrentState()
     }
 
-    func movePinnedPair(from sourceIndex: Int, to destinationIndex: Int) {
+    @discardableResult
+    func movePinnedPair(from sourceIndex: Int, to destinationIndex: Int) -> Bool {
+        if persistsChanges {
+            guard ensureFavoritesStoreReadyForWrite() else {
+                return false
+            }
+        }
+
         guard pinnedPairs.indices.contains(sourceIndex),
               pinnedPairs.indices.contains(destinationIndex),
               sourceIndex != destinationIndex else {
-            return
+            return false
         }
 
-        let movedPair = pinnedPairs.remove(at: sourceIndex)
-        pinnedPairs.insert(movedPair, at: destinationIndex)
+        var updated = pinnedPairs
+        let movedPair = updated.remove(at: sourceIndex)
+        updated.insert(movedPair, at: destinationIndex)
 
         if persistsChanges {
-            storage.saveFavorites(pinnedPairs)
+            do {
+                try storage.saveFavoritesThrowing(updated, originID: instanceOriginID)
+            } catch {
+                return false
+            }
         }
+
+        pinnedPairs = updated
+        return true
     }
 }
