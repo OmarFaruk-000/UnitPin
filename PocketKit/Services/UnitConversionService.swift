@@ -7,20 +7,52 @@
 
 import Foundation
 
-final class UnitConversionService: Sendable {
-    static let shared = UnitConversionService()
-    private static let cssPixelInMeters: Double = 0.0254 / 96.0
+private nonisolated final class DecimalFormatterCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var formattersByPrecision: [Int: NumberFormatter] = [:]
+
+    nonisolated init() {}
+
+    nonisolated func format(_ value: Double, precision: Int, locale: Locale) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let formatter: NumberFormatter
+        if let cached = formattersByPrecision[precision] {
+            formatter = cached
+        } else {
+            let created = NumberFormatter()
+            created.locale = locale
+            created.numberStyle = .decimal
+            created.decimalSeparator = "."
+            created.groupingSeparator = ","
+            created.groupingSize = 3
+            created.usesGroupingSeparator = true
+            created.minimumFractionDigits = 0
+            created.maximumFractionDigits = precision
+            formattersByPrecision[precision] = created
+            formatter = created
+        }
+
+        return formatter.string(from: NSNumber(value: value))
+    }
+}
+
+nonisolated final class UnitConversionService: Sendable {
+    nonisolated static let shared = UnitConversionService()
+    nonisolated private static let cssPixelInMeters: Double = 0.0254 / 96.0
     nonisolated private static let relativeIntegerSnapTolerance: Double = 1e-12
-    private static let absoluteZeroToleranceKelvin: Double = -1e-9
+    nonisolated private static let absoluteZeroToleranceKelvin: Double = -1e-9
     nonisolated private static let posixLocale = Locale(identifier: "en_US_POSIX")
+    nonisolated private let decimalFormatterCache = DecimalFormatterCache()
 
-    private init() {}
+    nonisolated private init() {}
 
-    func convert(value: Double, from: NamedDimension, to: NamedDimension) -> Double {
+    nonisolated func convert(value: Double, from: NamedDimension, to: NamedDimension) -> Double {
         convert(value: value, from: from, to: to, typographyBasePx: 16.0)
     }
 
-    func convert(
+    nonisolated func convert(
         value: Double,
         from: NamedDimension,
         to: NamedDimension,
@@ -28,15 +60,18 @@ final class UnitConversionService: Sendable {
     ) -> Double {
         // Zero floating-point identity drift when converting a unit to itself.
         if from.id == to.id {
-            return value
+            guard value.isFinite else { return value }
+            return value == 0.0 ? 0.0 : value
         }
 
         switch (from.scale, to.scale) {
         case (.temperature(let fromScale), .temperature(let toScale)):
+            guard value.isFinite else { return value }
             let converted = convertTemperature(value: value, from: fromScale, to: toScale)
             return cleanFloatingPointNoise(converted)
 
         case (.linear(let fromFactor), .linear(let toFactor)):
+            guard value.isFinite else { return value }
             let effectiveFrom = effectiveLinearFactor(
                 for: from,
                 baseFactor: fromFactor,
@@ -47,8 +82,34 @@ final class UnitConversionService: Sendable {
                 baseFactor: toFactor,
                 typographyBasePx: typographyBasePx
             )
-            guard effectiveTo != 0.0 else { return .nan }
-            let converted = (value * effectiveFrom) / effectiveTo
+            guard effectiveFrom.isFinite, effectiveFrom > 0.0,
+                  effectiveTo.isFinite, effectiveTo > 0.0 else {
+                return .nan
+            }
+            if value == 0.0 {
+                return 0.0
+            }
+
+            let product = value * effectiveFrom
+            var converted = product / effectiveTo
+            let intermediateUnderflowed = abs(product) < Double.leastNormalMagnitude
+            if !converted.isFinite || converted == 0.0 || intermediateUnderflowed {
+                var resolved = false
+                let ratio = effectiveFrom / effectiveTo
+                if ratio.isFinite, ratio > 0.0 {
+                    let alt = value * ratio
+                    if alt.isFinite, (alt != 0.0 || !converted.isFinite) {
+                        converted = alt
+                        resolved = (alt != 0.0)
+                    }
+                }
+                if !resolved && (!converted.isFinite || converted == 0.0 || intermediateUnderflowed) {
+                    let alt2 = (value / effectiveTo) * effectiveFrom
+                    if alt2.isFinite, (alt2 != 0.0 || !converted.isFinite) {
+                        converted = alt2
+                    }
+                }
+            }
             return cleanFloatingPointNoise(converted)
 
         case (.temperature, .linear), (.linear, .temperature):
@@ -79,22 +140,14 @@ final class UnitConversionService: Sendable {
 
         let cleaned = cleanFloatingPointNoise(rawValue)
         let value = (cleaned == 0.0) ? 0.0 : cleaned
-        let precision = max(0, decimalPrecision)
+        let precision = UnitConverterPreferences.sanitizedDecimalPrecision(decimalPrecision)
 
         if abs(value) >= 1e12 || (abs(value) > 0 && abs(value) < pow(10.0, -Double(precision))) {
             return formatScientific(value, precision: precision)
         }
 
-        let formatter = NumberFormatter()
-        formatter.locale = Self.posixLocale
-        formatter.numberStyle = .decimal
-        formatter.decimalSeparator = "."
-        formatter.groupingSeparator = ","
-        formatter.groupingSize = 3
-        formatter.usesGroupingSeparator = true
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = precision
-        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.\(precision)f", locale: Self.posixLocale, value)
+        return decimalFormatterCache.format(value, precision: precision, locale: Self.posixLocale)
+            ?? String(format: "%.\(precision)f", locale: Self.posixLocale, value)
     }
 
     nonisolated private func formatScientific(_ value: Double, precision: Int) -> String {
@@ -115,7 +168,7 @@ final class UnitConversionService: Sendable {
         return "\(mantissa)e\(exponent)"
     }
 
-    func isBelowAbsoluteZero(value: Double, unit: NamedDimension) -> Bool {
+    nonisolated func isBelowAbsoluteZero(value: Double, unit: NamedDimension) -> Bool {
         guard case .temperature(let scale) = unit.scale else {
             return false
         }
@@ -125,7 +178,7 @@ final class UnitConversionService: Sendable {
         return toKelvin(value: value, scale: scale) < Self.absoluteZeroToleranceKelvin
     }
 
-    private func effectiveLinearFactor(
+    nonisolated private func effectiveLinearFactor(
         for unit: NamedDimension,
         baseFactor: Double,
         typographyBasePx: Double
@@ -133,11 +186,16 @@ final class UnitConversionService: Sendable {
         guard unit.id == "typo.rem" else {
             return baseFactor
         }
-        let safeBasePx = (typographyBasePx.isFinite && typographyBasePx > 0.0) ? typographyBasePx : 16.0
+        // Preserve legacy fallback to 16 px for non-positive or non-finite inputs,
+        // while clamping positive finite inputs to the canonical typography range.
+        guard typographyBasePx.isFinite, typographyBasePx > 0.0 else {
+            return 16.0 * Self.cssPixelInMeters
+        }
+        let safeBasePx = UnitConverterPreferences.sanitizedTypographyBasePx(typographyBasePx)
         return safeBasePx * Self.cssPixelInMeters
     }
 
-    private func convertTemperature(
+    nonisolated private func convertTemperature(
         value: Double,
         from fromScale: TemperatureScale,
         to toScale: TemperatureScale
@@ -159,7 +217,7 @@ final class UnitConversionService: Sendable {
         return result
     }
 
-    private func toKelvin(value: Double, scale: TemperatureScale) -> Double {
+    nonisolated private func toKelvin(value: Double, scale: TemperatureScale) -> Double {
         switch scale {
         case .celsius:
             return value + 273.15
@@ -172,11 +230,17 @@ final class UnitConversionService: Sendable {
         }
     }
 
-    private func fromKelvin(_ kelvin: Double, to scale: TemperatureScale) -> Double {
+    nonisolated private func fromKelvin(_ kelvin: Double, to scale: TemperatureScale) -> Double {
         switch scale {
         case .celsius:
+            if kelvin == 0.0 {
+                return -273.15
+            }
             return kelvin - 273.15
         case .fahrenheit:
+            if kelvin == 0.0 {
+                return -459.67
+            }
             return (kelvin - 273.15) * 9.0 / 5.0 + 32.0
         case .kelvin:
             return kelvin

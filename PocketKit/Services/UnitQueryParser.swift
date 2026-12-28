@@ -5,7 +5,7 @@
 
 import Foundation
 
-struct UnitQueryMatch: Equatable, Sendable {
+nonisolated struct UnitQueryMatch: Equatable, Sendable {
     let category: ConversionCategory
     let storageMode: DigitalStorageMode
     let value: Double
@@ -13,25 +13,56 @@ struct UnitQueryMatch: Equatable, Sendable {
     let fromUnit: NamedDimension
     let toUnit: NamedDimension?
     let convertedValue: Double?
+
+    nonisolated init(
+        category: ConversionCategory,
+        storageMode: DigitalStorageMode,
+        value: Double,
+        rawValueExpression: String,
+        fromUnit: NamedDimension,
+        toUnit: NamedDimension?,
+        convertedValue: Double?
+    ) {
+        self.category = category
+        self.storageMode = storageMode
+        self.value = value
+        self.rawValueExpression = rawValueExpression
+        self.fromUnit = fromUnit
+        self.toUnit = toUnit
+        self.convertedValue = convertedValue
+    }
 }
 
-struct UnitSearchResult: Identifiable, Equatable, Sendable {
-    var id: String { "\(category.rawValue)::\(storageMode.rawValue)::\(unit.id)" }
+nonisolated struct UnitSearchResult: Identifiable, Equatable, Sendable {
+    nonisolated var id: String { "\(category.rawValue)::\(storageMode.rawValue)::\(unit.id)" }
     let category: ConversionCategory
     let storageMode: DigitalStorageMode
     let unit: NamedDimension
     let score: Int
+
+    nonisolated init(
+        category: ConversionCategory,
+        storageMode: DigitalStorageMode,
+        unit: NamedDimension,
+        score: Int
+    ) {
+        self.category = category
+        self.storageMode = storageMode
+        self.unit = unit
+        self.score = score
+    }
 }
 
-struct UnitQueryParser: Sendable {
-    static let shared = UnitQueryParser()
-    private static let catalog = UnitCatalog()
+nonisolated struct UnitQueryParser: Sendable {
+    nonisolated static let shared = UnitQueryParser()
+    nonisolated static let maxQueryLength: Int = 512
+    nonisolated private static let catalog = UnitCatalog()
 
-    init() {}
+    nonisolated init() {}
 
     // MARK: - Static Forwarding API
 
-    static func parse(
+    nonisolated static func parse(
         _ query: String,
         preferredStorageMode: DigitalStorageMode = .siDecimal,
         typographyBasePx: Double = 16.0
@@ -43,7 +74,7 @@ struct UnitQueryParser: Sendable {
         )
     }
 
-    static func searchUnits(
+    nonisolated static func searchUnits(
         matching query: String,
         preferredStorageMode: DigitalStorageMode = .siDecimal,
         limit: Int = 12
@@ -57,13 +88,13 @@ struct UnitQueryParser: Sendable {
 
     // MARK: - Natural Query Parsing
 
-    func parse(
+    nonisolated func parse(
         _ query: String,
         preferredStorageMode: DigitalStorageMode = .siDecimal,
         typographyBasePx: Double = 16.0
     ) -> UnitQueryMatch? {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        guard !trimmed.isEmpty, trimmed.count <= Self.maxQueryLength else {
             return nil
         }
 
@@ -113,7 +144,7 @@ struct UnitQueryParser: Sendable {
 
     // MARK: - Cross-Category Unit Search
 
-    func searchUnits(
+    nonisolated func searchUnits(
         matching query: String,
         preferredStorageMode: DigitalStorageMode = .siDecimal,
         limit: Int = 12
@@ -123,7 +154,7 @@ struct UnitQueryParser: Sendable {
         }
 
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        guard !trimmed.isEmpty, trimmed.count <= Self.maxQueryLength else {
             return []
         }
 
@@ -193,7 +224,7 @@ struct UnitQueryParser: Sendable {
 
     // MARK: - Two-Sided & Single-Sided Query Resolution
 
-    private func parseTwoSided(
+    nonisolated private func parseTwoSided(
         left: String,
         right: String,
         preferredStorageMode: DigitalStorageMode,
@@ -247,7 +278,7 @@ struct UnitQueryParser: Sendable {
         )
     }
 
-    private func parseSingleSided(
+    nonisolated private func parseSingleSided(
         _ input: String,
         preferredStorageMode: DigitalStorageMode
     ) -> UnitQueryMatch? {
@@ -277,13 +308,13 @@ struct UnitQueryParser: Sendable {
         )
     }
 
-    private struct ParsedLeftSide: Sendable {
+    private nonisolated struct ParsedLeftSide: Sendable {
         let value: Double
         let rawValueExpression: String
         let unitCandidates: [UnitCandidate]
     }
 
-    private func parseLeftSide(_ left: String) -> ParsedLeftSide? {
+    nonisolated private func parseLeftSide(_ left: String) -> ParsedLeftSide? {
         // Check compound feet & inches first (e.g. "5' 11\"", "5'11", "5 ft 11 in").
         if let totalFeet = UnitExpressionParser.parseFeetAndInches(left),
            totalFeet.isFinite,
@@ -316,7 +347,7 @@ struct UnitQueryParser: Sendable {
         )
     }
 
-    private static func resolveStorageMode(
+    nonisolated private static func resolveStorageMode(
         category: ConversionCategory,
         from: IndexedUnit,
         to: IndexedUnit?,
@@ -330,7 +361,7 @@ struct UnitQueryParser: Sendable {
 
     // MARK: - Candidate Disambiguation
 
-    private static func selectBestPair(
+    nonisolated private static func selectBestPair(
         from fromCandidates: [UnitCandidate],
         to toCandidates: [UnitCandidate]
     ) -> (from: UnitCandidate, to: UnitCandidate)? {
@@ -355,7 +386,7 @@ struct UnitQueryParser: Sendable {
         return best
     }
 
-    private static func isBetterPair(
+    nonisolated private static func isBetterPair(
         _ lhs: (from: UnitCandidate, to: UnitCandidate),
         than rhs: (from: UnitCandidate, to: UnitCandidate)
     ) -> Bool {
@@ -382,7 +413,7 @@ struct UnitQueryParser: Sendable {
         return lhs.to.entry.unitIndex < rhs.to.entry.unitIndex
     }
 
-    private static func selectBestSingle(from candidates: [UnitCandidate]) -> UnitCandidate? {
+    nonisolated private static func selectBestSingle(from candidates: [UnitCandidate]) -> UnitCandidate? {
         candidates.min { lhs, rhs in
             if lhs.tier != rhs.tier {
                 return lhs.tier.rawValue > rhs.tier.rawValue
@@ -396,13 +427,13 @@ struct UnitQueryParser: Sendable {
 
     // MARK: - Connector Detection
 
-    private struct ConnectorSpan: Sendable {
+    private nonisolated struct ConnectorSpan: Sendable {
         let range: Range<String.Index>
     }
 
-    private static let unambiguousWordConnectors: Set<String> = ["to", "into", "as"]
+    nonisolated private static let unambiguousWordConnectors: Set<String> = ["to", "into", "as"]
 
-    private static func findUnambiguousConnectors(in source: String) -> [ConnectorSpan] {
+    nonisolated private static func findUnambiguousConnectors(in source: String) -> [ConnectorSpan] {
         var spans: [ConnectorSpan] = []
         var index = source.startIndex
         let end = source.endIndex
@@ -447,11 +478,11 @@ struct UnitQueryParser: Sendable {
         return spans
     }
 
-    private static func findInWordConnectors(in source: String) -> [ConnectorSpan] {
+    nonisolated private static func findInWordConnectors(in source: String) -> [ConnectorSpan] {
         findStandaloneWords(in: source, matching: ["in"])
     }
 
-    private static func findStandaloneWords(
+    nonisolated private static func findStandaloneWords(
         in source: String,
         matching targetWords: Set<String>
     ) -> [ConnectorSpan] {
@@ -487,7 +518,7 @@ struct UnitQueryParser: Sendable {
 
     // MARK: - Expression / Unit Prefix Splitting
 
-    private static func splitExpressionAndUnit(_ source: String) -> (expression: String, unit: String)? {
+    nonisolated private static func splitExpressionAndUnit(_ source: String) -> (expression: String, unit: String)? {
         var index = source.startIndex
         let end = source.endIndex
         var lastExpressionEnd: String.Index?
@@ -529,7 +560,7 @@ struct UnitQueryParser: Sendable {
         return nil
     }
 
-    private static func scanNumericToken(in source: String, index: inout String.Index) {
+    nonisolated private static func scanNumericToken(in source: String, index: inout String.Index) {
         let end = source.endIndex
 
         while index < end {
@@ -558,7 +589,7 @@ struct UnitQueryParser: Sendable {
         }
     }
 
-    private static func isASCIIDigit(_ char: Character) -> Bool {
+    nonisolated private static func isASCIIDigit(_ char: Character) -> Bool {
         guard let scalar = char.unicodeScalars.first, char.unicodeScalars.count == 1 else {
             return false
         }
@@ -567,7 +598,7 @@ struct UnitQueryParser: Sendable {
 
     // MARK: - Search Scoring
 
-    private static func searchScore(
+    nonisolated private static func searchScore(
         for entry: IndexedUnit,
         queryCaseSensitive: String,
         queryLowercased: String,
@@ -656,7 +687,7 @@ struct UnitQueryParser: Sendable {
 
     // MARK: - Normalization Helpers
 
-    private static func normalizeUnitTokenPreservingCase(_ raw: String) -> String {
+    nonisolated private static func normalizeUnitTokenPreservingCase(_ raw: String) -> String {
         var result = normalizeCommonUnicodeAndSpaces(raw)
 
         // Normalize spaces around degree symbol (e.g. "° C" -> "°C").
@@ -695,11 +726,11 @@ struct UnitQueryParser: Sendable {
         return result
     }
 
-    private static func normalizeSearchQueryPreservingCase(_ raw: String) -> String {
-        normalizeCommonUnicodeAndSpaces(raw)
+    nonisolated private static func normalizeSearchQueryPreservingCase(_ raw: String) -> String {
+        normalizeUnitTokenPreservingCase(raw)
     }
 
-    private static func normalizeCommonUnicodeAndSpaces(_ raw: String) -> String {
+    nonisolated private static func normalizeCommonUnicodeAndSpaces(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return ""
@@ -726,6 +757,20 @@ struct UnitQueryParser: Sendable {
             case "º":
                 // Masculine ordinal indicator (U+00BA) -> degree sign (U+00B0)
                 normalized.append("°")
+            case "℃":
+                // Degree Celsius (U+2103) -> "°C"
+                normalized.append("°C")
+            case "℉":
+                // Degree Fahrenheit (U+2109) -> "°F"
+                normalized.append("°F")
+            case "\u{2019}", "\u{2018}":
+                // Curly single quotes (’ / ‘) -> ASCII apostrophe (')
+                // Preserve U+2032 (′) untouched for Angle arcminutes.
+                normalized.append("'")
+            case "\u{201D}", "\u{201C}":
+                // Curly double quotes (” / “) -> ASCII quotation mark (")
+                // Preserve U+2033 (″) untouched for Angle arcseconds.
+                normalized.append("\"")
             default:
                 normalized.append(char)
             }
@@ -736,19 +781,19 @@ struct UnitQueryParser: Sendable {
 
     // MARK: - Prebuilt Immutable Unit Catalog
 
-    private enum MatchTier: Int, Equatable, Sendable {
+    private nonisolated enum MatchTier: Int, Equatable, Sendable {
         case secondaryCaseInsensitive = 1
         case primaryCaseInsensitive = 2
         case exactAliasCaseSensitive = 3
         case exactSymbolCaseSensitive = 4
     }
 
-    private struct UnitCandidate: Sendable {
+    private nonisolated struct UnitCandidate: Sendable {
         let entry: IndexedUnit
         let tier: MatchTier
     }
 
-    private struct IndexedUnit: Sendable {
+    private nonisolated struct IndexedUnit: Sendable {
         let category: ConversionCategory
         let intrinsicStorageMode: DigitalStorageMode?
         let unit: NamedDimension
@@ -765,7 +810,7 @@ struct UnitQueryParser: Sendable {
         let categoryNameLowercased: String
     }
 
-    private struct UnitCatalog: Sendable {
+    private nonisolated struct UnitCatalog: Sendable {
         let entries: [IndexedUnit]
         let lengthFeetEntry: IndexedUnit?
 
@@ -774,7 +819,7 @@ struct UnitQueryParser: Sendable {
         private let byPrimaryLowercased: [String: [IndexedUnit]]
         private let bySecondaryLowercased: [String: [IndexedUnit]]
 
-        init() {
+        nonisolated init() {
             var builtEntries: [IndexedUnit] = []
             var exactSymbolMap: [String: [IndexedUnit]] = [:]
             var exactAliasMap: [String: [IndexedUnit]] = [:]
@@ -853,7 +898,7 @@ struct UnitQueryParser: Sendable {
             self.bySecondaryLowercased = secondaryLowerMap
         }
 
-        func matchUnitToken(_ rawToken: String) -> [UnitCandidate] {
+        nonisolated func matchUnitToken(_ rawToken: String) -> [UnitCandidate] {
             let normalizedCaseSensitive = UnitQueryParser.normalizeUnitTokenPreservingCase(rawToken)
             guard !normalizedCaseSensitive.isEmpty else {
                 return []
@@ -891,7 +936,7 @@ struct UnitQueryParser: Sendable {
             return Array(bestByKey.values)
         }
 
-        private static let siMilliMegaPicoPetaUnitIDs: Set<String> = [
+        nonisolated private static let siMilliMegaPicoPetaUnitIDs: Set<String> = [
             "length.mm",
             "weight.mg",
             "storage.mb_si",
@@ -912,7 +957,7 @@ struct UnitQueryParser: Sendable {
             "typo.mm"
         ]
 
-        private static func hasConflictingMixedCaseSymbol(
+        nonisolated private static func hasConflictingMixedCaseSymbol(
             token: String,
             candidate: IndexedUnit
         ) -> Bool {
@@ -990,7 +1035,7 @@ struct UnitQueryParser: Sendable {
             return false
         }
 
-        private static func isMixedCaseASCII(_ text: String) -> Bool {
+        nonisolated private static func isMixedCaseASCII(_ text: String) -> Bool {
             var hasUpper = false
             var hasLower = false
             for scalar in text.unicodeScalars {
@@ -1006,11 +1051,11 @@ struct UnitQueryParser: Sendable {
             return false
         }
 
-        private static func containsASCIIUppercase(_ text: String) -> Bool {
+        nonisolated private static func containsASCIIUppercase(_ text: String) -> Bool {
             text.unicodeScalars.contains { $0.value >= 65 && $0.value <= 90 }
         }
 
-        private static func makeEntry(
+        nonisolated private static func makeEntry(
             category: ConversionCategory,
             intrinsicStorageMode: DigitalStorageMode?,
             unit: NamedDimension,
@@ -1072,7 +1117,7 @@ struct UnitQueryParser: Sendable {
             )
         }
 
-        private static func extraCaseSensitiveAliases(for unitId: String) -> [String] {
+        nonisolated private static func extraCaseSensitiveAliases(for unitId: String) -> [String] {
             switch unitId {
             case "rate.Bps":
                 return ["Bps", "B/sec"]
@@ -1097,7 +1142,7 @@ struct UnitQueryParser: Sendable {
             }
         }
 
-        private static func extraPrimaryAliases(for unitId: String) -> [String] {
+        nonisolated private static func extraPrimaryAliases(for unitId: String) -> [String] {
             switch unitId {
             case "temp.c":
                 return ["deg c", "degc", "degree c", "degrees c", "degrees celsius"]
@@ -1106,15 +1151,33 @@ struct UnitQueryParser: Sendable {
             case "temp.r":
                 return ["deg r", "degr", "degree r", "degrees r", "degrees rankine"]
             case "area.mm2":
-                return ["square millimetre", "square millimetres"]
+                return ["sq. mm", "square millimetre", "square millimetres"]
             case "area.cm2":
-                return ["square centimetre", "square centimetres"]
+                return ["sq. cm", "square centimetre", "square centimetres"]
             case "area.m2":
-                return ["square metre", "square metres"]
+                return ["sq. m", "square metre", "square metres"]
             case "area.km2":
-                return ["square kilometre", "square kilometres"]
+                return ["sq. km", "square kilometre", "square kilometres"]
+            case "area.in2":
+                return ["sq. in"]
+            case "area.ft2":
+                return ["sq. ft"]
+            case "area.yd2":
+                return ["sq. yd"]
+            case "area.mi2":
+                return ["sq. mi"]
+            case "volume.in3":
+                return ["cu. in"]
+            case "volume.ft3":
+                return ["cu. ft"]
             case "volume.m3":
-                return ["cu m", "cubic metre", "cubic metres"]
+                return ["cu m", "cu. m", "cubic metre", "cubic metres"]
+            case "volume.floz":
+                return ["fl. oz"]
+            case "volume.imp_pt":
+                return ["uk pint", "uk pints"]
+            case "volume.imp_gal":
+                return ["uk gallon", "uk gallons"]
             case "speed.ms":
                 return ["m/sec"]
             case "speed.kmh":
@@ -1134,7 +1197,7 @@ struct UnitQueryParser: Sendable {
             }
         }
 
-        private static func extraSecondaryAliases(for unitId: String) -> [String] {
+        nonisolated private static func extraSecondaryAliases(for unitId: String) -> [String] {
             switch unitId {
             case "time.min":
                 // Lower priority than length.m ("m") so single-unit "5 m" defaults to Meters,
