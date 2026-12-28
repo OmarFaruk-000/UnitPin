@@ -6,6 +6,19 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+private enum UnitSmartBarFormatters {
+    static let smartSourceFormatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = 8
+        return formatter
+    }()
+}
+
 struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View, GuidePopover: View>: View {
     @Bindable var viewModel: UnitConverterViewModel
     var smartBarFocus: FocusState<Bool>.Binding
@@ -52,17 +65,68 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
         self.guidePopover = guidePopover
     }
 
-    private var trimmedSmartQuery: String {
-        viewModel.smartQueryText.trimmingCharacters(in: .whitespacesAndNewlines)
+    nonisolated static func sanitizeSmartQueryInput(
+        _ raw: String,
+        maxLength: Int = UnitQueryParser.maxQueryLength
+    ) -> String {
+        guard maxLength > 0, !raw.isEmpty else { return "" }
+
+        var result = ""
+        result.reserveCapacity(min(raw.utf8.count, maxLength))
+        var emittedCount = 0
+
+        for character in raw {
+            if emittedCount >= maxLength {
+                break
+            }
+
+            if character == "\r\n"
+                || character == "\n"
+                || character == "\r"
+                || character == "\u{2028}"
+                || character == "\u{2029}" {
+                result.append(" ")
+                emittedCount += 1
+                continue
+            }
+
+            let scalars = character.unicodeScalars
+            if scalars.count == 1, let scalar = scalars.first {
+                if scalar.value <= 0x1F || scalar.value == 0x7F {
+                    continue
+                }
+                result.append(character)
+                emittedCount += 1
+            } else {
+                var filtered = String.UnicodeScalarView()
+                for scalar in scalars where !(scalar.value <= 0x1F || scalar.value == 0x7F) {
+                    filtered.append(scalar)
+                }
+                if !filtered.isEmpty {
+                    result.append(contentsOf: String(filtered))
+                    emittedCount += 1
+                }
+            }
+        }
+
+        return result
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let trimmedQuery = viewModel.smartQueryText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return VStack(alignment: .leading, spacing: 8) {
             topActionBar
 
-            if !trimmedSmartQuery.isEmpty {
-                liveSuggestionsCard
+            if !trimmedQuery.isEmpty {
+                liveSuggestionsCard(trimmedQuery: trimmedQuery)
                     .frame(maxWidth: 560, alignment: .leading)
+            }
+        }
+        .onChange(of: viewModel.smartQueryText) { _, newValue in
+            let sanitized = Self.sanitizeSmartQueryInput(newValue)
+            if sanitized != newValue {
+                viewModel.smartQueryText = sanitized
             }
         }
     }
@@ -72,7 +136,7 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
     private var topActionBar: some View {
         HStack(alignment: .center, spacing: 12) {
             smartQueryInputBar
-                .frame(maxWidth: 560, alignment: .leading)
+                .frame(minWidth: 220, maxWidth: 560, alignment: .leading)
 
             Spacer(minLength: 16)
 
@@ -134,6 +198,7 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
             .controlSize(.regular)
             .help("Pinned Pairs")
             .accessibilityLabel("Pinned Pairs")
+            .accessibilityValue(viewModel.pinnedPairs.isEmpty ? "" : "\(viewModel.pinnedPairs.count)")
             .popover(isPresented: $isFavoritesPresented, arrowEdge: .bottom) {
                 favoritesPopover()
             }
@@ -154,6 +219,7 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
             .controlSize(.regular)
             .help("Conversion History")
             .accessibilityLabel("Conversion History")
+            .accessibilityValue(viewModel.history.isEmpty ? "" : "\(viewModel.history.count)")
             .popover(isPresented: $isHistoryPresented, arrowEdge: .bottom) {
                 historyPopover()
             }
@@ -191,7 +257,13 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
             .font(.system(size: 13.5, weight: .regular))
             .focused(smartBarFocus)
             .onSubmit {
-                onApplySmartQuery()
+                if viewModel.smartQueryMatch != nil {
+                    onApplySmartQuery()
+                } else if let firstResult = viewModel.crossCategorySearchResults.first {
+                    onSelectSearchResult(firstResult)
+                } else {
+                    onApplySmartQuery()
+                }
             }
 
             if viewModel.smartQueryText.isEmpty {
@@ -238,7 +310,7 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
 
     // MARK: - Live Inline Suggestions Card
 
-    private var liveSuggestionsCard: some View {
+    private func liveSuggestionsCard(trimmedQuery: String) -> some View {
         let match = viewModel.smartQueryMatch
         let searchResults = Array(viewModel.crossCategorySearchResults.prefix(6))
 
@@ -253,21 +325,28 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
 
             if !searchResults.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(searchResults.enumerated()), id: \.offset) { _, result in
-                        searchResultRow(result)
+                    ForEach(searchResults) { result in
+                        UnitSmartSearchRow(result: result) {
+                            onSelectSearchResult(result)
+                        }
                     }
                 }
             }
 
             if match == nil && searchResults.isEmpty {
+                let displayQuery = trimmedQuery.count > 80
+                    ? String(trimmedQuery.prefix(80)) + "…"
+                    : trimmedQuery
+
                 HStack(spacing: 6) {
                     Image(systemName: "text.magnifyingglass")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
-                    Text("No matching units or conversion query for \"\(trimmedSmartQuery)\"")
+                    Text("No matching units or conversion query for \"\(displayQuery)\"")
                         .font(PocketTypography.helper)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .help(trimmedQuery)
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
@@ -288,62 +367,38 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
     private func smartMatchStrip(for match: UnitQueryMatch) -> some View {
         let formattedSource = formatSmartSourceValue(for: match)
         let isBelowZero = UnitConversionService.shared.isBelowAbsoluteZero(value: match.value, unit: match.fromUnit)
+        let formattedTarget: String? = match.convertedValue.map { viewModel.formatValue($0) }
 
-        HStack(spacing: 8) {
-            Image(systemName: match.category.icon)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-
-            if let converted = match.convertedValue, let target = match.toUnit {
-                let formattedTarget = viewModel.formatValue(converted)
-
-                Text("\(formattedSource) \(match.fromUnit.symbol)  =  \(formattedTarget) \(target.symbol)")
-                    .font(PocketTypography.controlMedium.weight(.semibold).monospacedDigit())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.9)
-                    .truncationMode(.tail)
-
-                categoryBadge(match.category.rawValue)
-                    .fixedSize()
-
-                if isBelowZero {
-                    belowAbsoluteZeroBadge
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                smartMatchHeadline(
+                    match: match,
+                    formattedSource: formattedSource,
+                    formattedTarget: formattedTarget,
+                    isBelowZero: isBelowZero,
+                    untruncated: true
+                )
 
                 Spacer(minLength: 6)
 
-                Button("Copy") {
-                    onCopySmartResult(formattedTarget)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .fixedSize()
+                smartMatchButtons(formattedTarget: formattedTarget, hasTarget: match.toUnit != nil)
+            }
 
-                Button("Apply ↵") {
-                    onApplySmartQuery()
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .fixedSize()
-            } else {
-                Text("Jump to \(formattedSource) \(match.fromUnit.name) (\(match.category.rawValue))")
-                    .font(PocketTypography.controlMedium.weight(.semibold).monospacedDigit())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.9)
-                    .truncationMode(.tail)
-
-                if isBelowZero {
-                    belowAbsoluteZeroBadge
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    smartMatchHeadline(
+                        match: match,
+                        formattedSource: formattedSource,
+                        formattedTarget: formattedTarget,
+                        isBelowZero: isBelowZero,
+                        untruncated: false
+                    )
                 }
 
-                Spacer(minLength: 6)
-
-                Button("Apply ↵") {
-                    onApplySmartQuery()
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    smartMatchButtons(formattedTarget: formattedTarget, hasTarget: match.toUnit != nil)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .fixedSize()
             }
         }
         .padding(.horizontal, 10)
@@ -356,6 +411,61 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .stroke(Color.accentColor.opacity(0.28), lineWidth: 0.75)
         )
+    }
+
+    @ViewBuilder
+    private func smartMatchHeadline(
+        match: UnitQueryMatch,
+        formattedSource: String,
+        formattedTarget: String?,
+        isBelowZero: Bool,
+        untruncated: Bool
+    ) -> some View {
+        Image(systemName: match.category.icon)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Color.accentColor)
+
+        if let formattedTarget, let target = match.toUnit {
+            Text("\(formattedSource) \(match.fromUnit.symbol)  =  \(formattedTarget) \(target.symbol)")
+                .font(PocketTypography.controlMedium.weight(.semibold).monospacedDigit())
+                .lineLimit(untruncated ? 1 : 2)
+                .minimumScaleFactor(0.9)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: untruncated, vertical: false)
+
+            categoryBadge(match.category.rawValue)
+                .fixedSize()
+        } else {
+            Text("Jump to \(formattedSource) \(match.fromUnit.name) (\(match.category.rawValue))")
+                .font(PocketTypography.controlMedium.weight(.semibold).monospacedDigit())
+                .lineLimit(untruncated ? 1 : 2)
+                .minimumScaleFactor(0.9)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: untruncated, vertical: false)
+        }
+
+        if isBelowZero {
+            belowAbsoluteZeroBadge
+        }
+    }
+
+    @ViewBuilder
+    private func smartMatchButtons(formattedTarget: String?, hasTarget: Bool) -> some View {
+        if let formattedTarget, hasTarget {
+            Button("Copy") {
+                onCopySmartResult(formattedTarget)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .fixedSize()
+        }
+
+        Button("Apply ↵") {
+            onApplySmartQuery()
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        .fixedSize()
     }
 
     private var belowAbsoluteZeroBadge: some View {
@@ -385,19 +495,41 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
             return String(Int64(normalized))
         }
 
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = false
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 8
-        return formatter.string(from: NSNumber(value: normalized)) ?? String(normalized)
+        return UnitSmartBarFormatters.smartSourceFormatter.string(from: NSNumber(value: normalized))
+            ?? String(normalized)
     }
 
-    private func searchResultRow(_ result: UnitSearchResult) -> some View {
-        Button {
-            onSelectSearchResult(result)
-        } label: {
+    private func categoryBadge(_ title: String) -> some View {
+        Text(title)
+            .font(PocketTypography.meta)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Color.primary.opacity(0.06), in: Capsule())
+    }
+}
+
+// MARK: - Search Result Row
+
+private struct UnitSmartSearchRow: View {
+    let result: UnitSearchResult
+    let onSelect: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    private var storageStandardTag: String? {
+        guard result.category == .digitalStorage else { return nil }
+        if result.unit.id.hasSuffix("_si") {
+            return "SI"
+        }
+        if result.unit.id.hasSuffix("_iec") {
+            return "IEC"
+        }
+        return nil
+    }
+
+    var body: some View {
+        Button(action: onSelect) {
             HStack(spacing: 8) {
                 Image(systemName: result.category.icon)
                     .font(.system(size: 11.5))
@@ -422,21 +554,31 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
 
                 Spacer(minLength: 6)
 
-                categoryBadge(result.category.rawValue)
+                if let storageStandardTag {
+                    Text(storageStandardTag)
+                        .font(PocketTypography.monoMeta)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+
+                Text(result.category.rawValue)
+                    .font(PocketTypography.meta)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .contentShape(Rectangle())
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
-    }
-
-    private func categoryBadge(_ title: String) -> some View {
-        Text(title)
-            .font(PocketTypography.meta)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(Color.primary.opacity(0.06), in: Capsule())
+        .onHover { isHovered = $0 }
     }
 }

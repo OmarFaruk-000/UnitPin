@@ -32,16 +32,22 @@ struct UnitHistoryPopoverView: View {
     @State private var dragInitialSelection: Set<UUID> = []
     @State private var dragTargetSelectState: Bool = true
 
-    private var filteredItems: [ConversionRecord] {
-        viewModel.filteredHistory
-    }
-
-    private var allFilteredSelected: Bool {
-        !filteredItems.isEmpty && filteredItems.allSatisfy { viewModel.selectedHistoryIDs.contains($0.id) }
+    nonisolated static func mergedRowFrames(
+        existing: [UUID: CGRect],
+        incoming: [UUID: CGRect],
+        validIDs: Set<UUID>
+    ) -> [UUID: CGRect] {
+        var merged = existing.filter { validIDs.contains($0.key) }
+        for (id, frame) in incoming where validIDs.contains(id) {
+            merged[id] = frame
+        }
+        return merged
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let items = viewModel.filteredHistory
+
+        return VStack(alignment: .leading, spacing: 0) {
             headerSection
                 .padding(.horizontal, 14)
                 .padding(.top, 14)
@@ -54,7 +60,7 @@ struct UnitHistoryPopoverView: View {
             }
 
             if viewModel.isEditingHistory && !viewModel.history.isEmpty {
-                editModeActionBar
+                editModeActionBar(items: items)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 10)
                     .transition(.opacity.combined(with: .move(edge: .top)))
@@ -63,14 +69,14 @@ struct UnitHistoryPopoverView: View {
             Divider()
                 .opacity(colorScheme == .dark ? 0.5 : 0.7)
 
-            contentSection
+            contentSection(items: items)
         }
         .frame(width: 410)
         .frame(maxHeight: 460)
         .background {
-            if viewModel.isEditingHistory && !isSearchFocused && !viewModel.filteredHistory.isEmpty {
+            if viewModel.isEditingHistory && !isSearchFocused && !items.isEmpty {
                 Button("Select All History") {
-                    viewModel.selectAllHistory(viewModel.filteredHistory)
+                    viewModel.selectAllHistory(items)
                 }
                 .keyboardShortcut("a", modifiers: .command)
                 .frame(width: 0, height: 0)
@@ -87,7 +93,7 @@ struct UnitHistoryPopoverView: View {
             }
         }
         .onChange(of: viewModel.historySearchText) { _, _ in
-            let visibleIDs = Set(filteredItems.map(\.id))
+            let visibleIDs = Set(viewModel.filteredHistory.map(\.id))
             let prunedSelection = viewModel.selectedHistoryIDs.intersection(visibleIDs)
             if viewModel.selectedHistoryIDs != prunedSelection {
                 viewModel.selectedHistoryIDs = prunedSelection
@@ -95,7 +101,25 @@ struct UnitHistoryPopoverView: View {
             if let anchorID = lastSelectionAnchorID, !visibleIDs.contains(anchorID) {
                 lastSelectionAnchorID = nil
             }
-            rowFrames = rowFrames.filter { visibleIDs.contains($0.key) }
+            let prunedFrames = rowFrames.filter { visibleIDs.contains($0.key) }
+            if prunedFrames != rowFrames {
+                rowFrames = prunedFrames
+            }
+        }
+        .onChange(of: viewModel.history) { _, updatedHistory in
+            let liveIDs = Set(updatedHistory.map(\.id))
+            if let anchorID = lastSelectionAnchorID, !liveIDs.contains(anchorID) {
+                lastSelectionAnchorID = nil
+            }
+            let prunedFrames = rowFrames.filter { liveIDs.contains($0.key) }
+            if prunedFrames != rowFrames {
+                rowFrames = prunedFrames
+            }
+        }
+        .onDisappear {
+            resetDragSelectionState()
+            isClearHovered = false
+            lastSelectionAnchorID = nil
         }
     }
 
@@ -178,6 +202,7 @@ struct UnitHistoryPopoverView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Clear search")
+                .accessibilityLabel("Clear search")
             }
         }
         .padding(.horizontal, 9)
@@ -194,20 +219,22 @@ struct UnitHistoryPopoverView: View {
 
     // MARK: - Edit Mode Bulk Bar
 
-    private var editModeActionBar: some View {
-        HStack(spacing: 8) {
-            Button(allFilteredSelected ? "Deselect All" : "Select All") {
-                if allFilteredSelected {
-                    let filteredIDs = Set(filteredItems.map(\.id))
+    private func editModeActionBar(items: [ConversionRecord]) -> some View {
+        let allSelected = !items.isEmpty && items.allSatisfy { viewModel.selectedHistoryIDs.contains($0.id) }
+
+        return HStack(spacing: 8) {
+            Button(allSelected ? "Deselect All" : "Select All") {
+                if allSelected {
+                    let filteredIDs = Set(items.map(\.id))
                     viewModel.selectedHistoryIDs.subtract(filteredIDs)
                 } else {
-                    viewModel.selectAllHistory(filteredItems)
+                    viewModel.selectAllHistory(items)
                 }
             }
             .font(PocketTypography.meta)
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .disabled(filteredItems.isEmpty)
+            .disabled(items.isEmpty)
 
             Spacer(minLength: 8)
 
@@ -249,7 +276,7 @@ struct UnitHistoryPopoverView: View {
     // MARK: - Content
 
     @ViewBuilder
-    private var contentSection: some View {
+    private func contentSection(items: [ConversionRecord]) -> some View {
         if viewModel.history.isEmpty {
             emptyStateView(
                 icon: "clock.arrow.circlepath",
@@ -257,7 +284,7 @@ struct UnitHistoryPopoverView: View {
                 message: "Press ⌘S or click Save in the converter to keep conversions here for instant recall.",
                 showClearSearch: false
             )
-        } else if filteredItems.isEmpty {
+        } else if items.isEmpty {
             emptyStateView(
                 icon: "magnifyingglass",
                 title: "No matching history entries",
@@ -267,14 +294,14 @@ struct UnitHistoryPopoverView: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 8) {
-                    ForEach(filteredItems) { item in
+                    ForEach(items) { item in
                         UnitHistoryRowCard(
                             item: item,
                             isEditing: viewModel.isEditingHistory,
                             isSelected: viewModel.selectedHistoryIDs.contains(item.id),
                             onTapRow: {
                                 if viewModel.isEditingHistory {
-                                    handleEditRowTap(item)
+                                    handleEditRowTap(item, in: items)
                                 } else {
                                     onRestore(item)
                                 }
@@ -284,25 +311,41 @@ struct UnitHistoryPopoverView: View {
                             onCopyEquation: { onCopyEquation(item) },
                             onDelete: { onRequestDelete(item) }
                         )
-                        .background(
-                            GeometryReader { proxy in
-                                Color.clear.preference(
-                                    key: HistoryRowFramePreferenceKey.self,
-                                    value: [item.id: proxy.frame(in: .named("unitHistoryListSpace"))]
-                                )
+                        .background {
+                            if viewModel.isEditingHistory {
+                                GeometryReader { proxy in
+                                    Color.clear.preference(
+                                        key: HistoryRowFramePreferenceKey.self,
+                                        value: [item.id: proxy.frame(in: .named("unitHistoryListSpace"))]
+                                    )
+                                }
                             }
-                        )
+                        }
                     }
                 }
                 .padding(12)
                 .contentShape(Rectangle())
                 .simultaneousGesture(
-                    editDragSelectionGesture,
+                    editDragSelectionGesture(items: items),
                     isEnabled: viewModel.isEditingHistory
                 )
                 .coordinateSpace(name: "unitHistoryListSpace")
                 .onPreferenceChange(HistoryRowFramePreferenceKey.self) { frames in
-                    rowFrames = frames
+                    guard viewModel.isEditingHistory else {
+                        if !rowFrames.isEmpty {
+                            rowFrames = [:]
+                        }
+                        return
+                    }
+                    let validIDs = Set(items.map(\.id))
+                    let merged = Self.mergedRowFrames(
+                        existing: rowFrames,
+                        incoming: frames,
+                        validIDs: validIDs
+                    )
+                    if merged != rowFrames {
+                        rowFrames = merged
+                    }
                 }
             }
             .frame(maxHeight: 336)
@@ -311,9 +354,8 @@ struct UnitHistoryPopoverView: View {
 
     // MARK: - Edit Mode Multi-Select
 
-    private func handleEditRowTap(_ item: ConversionRecord) {
+    private func handleEditRowTap(_ item: ConversionRecord, in items: [ConversionRecord]) {
         isSearchFocused = false
-        let items = viewModel.filteredHistory
         if NSEvent.modifierFlags.contains(.shift),
            let anchorID = lastSelectionAnchorID,
            let anchorIndex = items.firstIndex(where: { $0.id == anchorID }),
@@ -327,7 +369,7 @@ struct UnitHistoryPopoverView: View {
         }
     }
 
-    private var editDragSelectionGesture: some Gesture {
+    private func editDragSelectionGesture(items: [ConversionRecord]) -> some Gesture {
         DragGesture(minimumDistance: 6, coordinateSpace: .named("unitHistoryListSpace"))
             .onChanged { value in
                 guard viewModel.isEditingHistory else { return }
@@ -336,7 +378,7 @@ struct UnitHistoryPopoverView: View {
                     isSearchFocused = false
                     isDragSelecting = true
                     dragInitialSelection = viewModel.selectedHistoryIDs
-                    if let startRow = viewModel.filteredHistory.first(where: { item in
+                    if let startRow = items.first(where: { item in
                         guard let frame = rowFrames[item.id] else { return false }
                         return frame.contains(value.startLocation)
                     }) {
@@ -350,7 +392,7 @@ struct UnitHistoryPopoverView: View {
                 let maxY = max(value.startLocation.y, value.location.y)
 
                 var updatedSelection = dragInitialSelection
-                for item in viewModel.filteredHistory {
+                for item in items {
                     guard let frame = rowFrames[item.id] else { continue }
                     if frame.maxY >= minY && frame.minY <= maxY {
                         if dragTargetSelectState {
@@ -510,6 +552,8 @@ private struct UnitHistoryRowCard: View {
         }
         .onDisappear {
             copyFeedbackTask?.cancel()
+            copyFeedbackTask = nil
+            copiedKind = nil
         }
     }
 
@@ -550,16 +594,18 @@ private struct UnitHistoryRowCard: View {
 
             Spacer(minLength: 6)
 
-            Text(item.timestamp.formatted(.relative(presentation: .named)))
-                .font(PocketTypography.helper)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            TimelineView(.everyMinute) { _ in
+                Text(item.timestamp.formatted(.relative(presentation: .named)))
+                    .font(PocketTypography.helper)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
     }
 
     private var primaryEquationView: some View {
-        let fromSymbol = Self.extractSymbol(from: item.fromUnit)
-        let toSymbol = Self.extractSymbol(from: item.toUnit)
+        let fromSymbol = ConversionRecord.displayUnitLabel(for: item.fromUnit)
+        let toSymbol = ConversionRecord.displayUnitLabel(for: item.toUnit)
 
         return Text(
             "\(Text(item.fromValue).foregroundStyle(.primary)) \(Text(fromSymbol).font(PocketTypography.controlMedium).foregroundStyle(.secondary)) \(Text("→").foregroundStyle(.tertiary)) \(Text(item.toValue).foregroundStyle(.primary)) \(Text(toSymbol).font(PocketTypography.controlMedium).foregroundStyle(.secondary))"
@@ -572,8 +618,8 @@ private struct UnitHistoryRowCard: View {
     }
 
     private var bottomSubtitleAndActions: some View {
-        let fromName = Self.extractFullUnitName(from: item.fromUnit)
-        let toName = Self.extractFullUnitName(from: item.toUnit)
+        let fromName = ConversionRecord.displayUnitName(for: item.fromUnit)
+        let toName = ConversionRecord.displayUnitName(for: item.toUnit)
 
         return HStack(alignment: .center, spacing: 6) {
             Text("\(fromName) → \(toName)")
@@ -637,6 +683,7 @@ private struct UnitHistoryRowCard: View {
         copyFeedbackTask = Task {
             try? await Task.sleep(for: .milliseconds(1400))
             guard !Task.isCancelled else { return }
+            copyFeedbackTask = nil
             withAnimation(.easeOut(duration: 0.18)) {
                 if copiedKind == kind {
                     copiedKind = nil
@@ -645,7 +692,7 @@ private struct UnitHistoryRowCard: View {
         }
     }
 
-    // MARK: - Colors & Parsing Helpers
+    // MARK: - Colors
 
     private var cardBackgroundColor: Color {
         if isEditing && isSelected {
@@ -665,31 +712,6 @@ private struct UnitHistoryRowCard: View {
             return colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.14)
         }
         return colorScheme == .dark ? Color.white.opacity(0.095) : Color.black.opacity(0.075)
-    }
-
-    private static func extractSymbol(from rawUnit: String) -> String {
-        let trimmed = rawUnit.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasSuffix(")"),
-              let openParenIndex = trimmed.lastIndex(of: "("),
-              openParenIndex < trimmed.index(before: trimmed.endIndex) else {
-            return trimmed
-        }
-
-        let start = trimmed.index(after: openParenIndex)
-        let end = trimmed.index(before: trimmed.endIndex)
-        let extracted = trimmed[start..<end].trimmingCharacters(in: .whitespacesAndNewlines)
-        return extracted.isEmpty ? trimmed : extracted
-    }
-
-    private static func extractFullUnitName(from rawUnit: String) -> String {
-        let trimmed = rawUnit.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasSuffix(")"),
-              let openParenIndex = trimmed.lastIndex(of: "(") else {
-            return trimmed
-        }
-
-        let namePart = trimmed[..<openParenIndex].trimmingCharacters(in: .whitespacesAndNewlines)
-        return namePart.isEmpty ? trimmed : namePart
     }
 }
 
@@ -721,6 +743,7 @@ private struct UnitHistoryIconButton: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .help(helpText)
+        .accessibilityLabel(helpText)
     }
 
     private var hoverBackgroundColor: Color {

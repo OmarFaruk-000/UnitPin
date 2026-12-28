@@ -37,6 +37,12 @@ final class UnitConverterCommandTarget: Equatable {
     }
 
     func clearHandlers() {
+        canSave = false
+        canCopyResult = false
+        canSwap = false
+        canUndo = false
+        canRedo = false
+
         focusSmartBar = {}
         swapUnits = {}
         saveToHistory = {}
@@ -62,16 +68,73 @@ extension FocusedValues {
     }
 }
 
+// MARK: - Hosting Window Probe
+
+/// Non-interactive background probe that reports the hosting `NSWindow` weakly
+/// so the local undo/redo key monitor only handles key events belonging to this
+/// converter's window.
+private struct UnitConverterWindowAccessor: NSViewRepresentable {
+    let onWindowChange: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> UnitConverterWindowProbeNSView {
+        let view = UnitConverterWindowProbeNSView()
+        view.onWindowChange = onWindowChange
+        return view
+    }
+
+    func updateNSView(_ nsView: UnitConverterWindowProbeNSView, context: Context) {
+        nsView.onWindowChange = onWindowChange
+        nsView.reportCurrentWindowIfNeeded()
+    }
+}
+
+@MainActor
+private final class UnitConverterWindowProbeNSView: NSView {
+    var onWindowChange: ((NSWindow?) -> Void)?
+    private weak var lastReportedWindow: NSWindow?
+    private var hasReportedInitialWindow: Bool = false
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        reportCurrentWindowIfNeeded()
+    }
+
+    func reportCurrentWindowIfNeeded() {
+        if !hasReportedInitialWindow || lastReportedWindow !== window {
+            hasReportedInitialWindow = true
+            lastReportedWindow = window
+            onWindowChange?(window)
+        }
+    }
+}
+
 // MARK: - Text-Field-Safe Scoped Undo/Redo Key Monitor
+
+private nonisolated final class UnitConverterEventMonitorTokenBox: @unchecked Sendable {
+    let token: Any
+
+    nonisolated init(_ token: Any) {
+        self.token = token
+    }
+}
 
 /// Lifecycle-managed local key-down monitor that handles `⌘Z` / `⇧⌘Z` for
 /// converter state undo/redo without intercepting native undo/redo inside text
-/// controls or modal sheets.
+/// controls, modal windows, attached sheets, or other windows.
 @MainActor
-private final class UnitConverterUndoKeyMonitor {
-    nonisolated(unsafe) private var eventMonitor: Any?
+final class UnitConverterUndoKeyMonitor {
+    nonisolated(unsafe) private var eventMonitorBox: UnitConverterEventMonitorTokenBox?
+    private weak var hostWindow: NSWindow?
     private var onUndo: (() -> Bool)?
     private var onRedo: (() -> Bool)?
+
+    func attach(window: NSWindow?) {
+        hostWindow = window
+    }
 
     func start(
         onUndo: @escaping () -> Bool,
@@ -79,51 +142,87 @@ private final class UnitConverterUndoKeyMonitor {
     ) {
         self.onUndo = onUndo
         self.onRedo = onRedo
-        guard eventMonitor == nil else { return }
+        guard eventMonitorBox == nil else { return }
 
-        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        if let token = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             guard Thread.isMainThread else { return event }
             let handled = MainActor.assumeIsolated {
                 self?.handleKeyDown(event) ?? false
             }
             return handled ? nil : event
+        }) {
+            eventMonitorBox = UnitConverterEventMonitorTokenBox(token)
         }
     }
 
     func stop() {
         onUndo = nil
         onRedo = nil
-        guard let monitor = eventMonitor else { return }
-        NSEvent.removeMonitor(monitor)
-        eventMonitor = nil
+        guard let monitorBox = eventMonitorBox else { return }
+        NSEvent.removeMonitor(monitorBox.token)
+        eventMonitorBox = nil
     }
 
     deinit {
-        if let monitor = eventMonitor {
-            NSEvent.removeMonitor(monitor)
+        guard let monitorBox = eventMonitorBox else { return }
+        eventMonitorBox = nil
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                NSEvent.removeMonitor(monitorBox.token)
+            }
+        } else {
+            Task { @MainActor in
+                NSEvent.removeMonitor(monitorBox.token)
+            }
         }
     }
 
-    private func handleKeyDown(_ event: NSEvent) -> Bool {
-        guard event.charactersIgnoringModifiers?.lowercased() == "z" else {
-            return false
+    nonisolated static func shouldHandleUndoKeyEvent(
+        charactersIgnoringModifiers: String?,
+        modifierFlags: NSEvent.ModifierFlags,
+        isSameWindow: Bool,
+        hasModalWindow: Bool,
+        hasAttachedSheet: Bool,
+        isTextResponder: Bool
+    ) -> (shouldHandle: Bool, isRedo: Bool) {
+        guard charactersIgnoringModifiers?.lowercased() == "z" else {
+            return (false, false)
         }
 
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Mask strictly to primary command modifiers so Caps Lock (or numeric pad/function flags)
+        // never breaks ⌘Z / ⇧⌘Z matching.
+        let modifiers = modifierFlags.intersection([.command, .option, .control, .shift])
         let isUndo = modifiers == .command
         let isRedo = modifiers == [.command, .shift]
         guard isUndo || isRedo else {
+            return (false, false)
+        }
+
+        guard isSameWindow, !hasModalWindow, !hasAttachedSheet, !isTextResponder else {
+            return (false, false)
+        }
+
+        return (true, isRedo)
+    }
+
+    private func handleKeyDown(_ event: NSEvent) -> Bool {
+        guard let targetWindow = hostWindow else {
             return false
         }
 
-        guard let keyWindow = NSApp.keyWindow,
-              NSApp.modalWindow == nil,
-              keyWindow.attachedSheet == nil,
-              !Self.isTextInputResponder(keyWindow.firstResponder) else {
+        let decision = Self.shouldHandleUndoKeyEvent(
+            charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+            modifierFlags: event.modifierFlags,
+            isSameWindow: event.window === targetWindow,
+            hasModalWindow: NSApp.modalWindow != nil,
+            hasAttachedSheet: targetWindow.attachedSheet != nil || !targetWindow.sheets.isEmpty,
+            isTextResponder: Self.isTextInputResponder(targetWindow.firstResponder)
+        )
+        guard decision.shouldHandle else {
             return false
         }
 
-        return isUndo ? (onUndo?() ?? false) : (onRedo?() ?? false)
+        return decision.isRedo ? (onRedo?() ?? false) : (onUndo?() ?? false)
     }
 
     private static func isTextInputResponder(_ responder: NSResponder?) -> Bool {
@@ -138,6 +237,9 @@ struct UnitConverterView: View {
         let fromUnitIndex: Int
         let toUnitIndex: Int
         let selectedCategory: ConversionCategory
+        let digitalStorageMode: DigitalStorageMode
+        let decimalPrecision: Int
+        let typographyBasePx: Double
         let activeInputSide: UnitConverterViewModel.ActiveInputSide
         let canUndo: Bool
         let canRedo: Bool
@@ -158,6 +260,7 @@ struct UnitConverterView: View {
     @State private var feedbackTask: Task<Void, Never>?
 
     @State private var pendingDeleteEntry: ConversionRecord?
+    @State private var pendingBulkDeleteIDs: Set<UUID> = []
     @State private var showDeleteConfirmation: Bool = false
     @State private var showBulkDeleteConfirmation: Bool = false
     @State private var showClearConfirmation: Bool = false
@@ -170,8 +273,39 @@ struct UnitConverterView: View {
         )
     }
 
+    nonisolated static func shouldHandleUndoKeyEvent(
+        charactersIgnoringModifiers: String?,
+        modifierFlags: NSEvent.ModifierFlags,
+        isSameWindow: Bool,
+        hasModalWindow: Bool,
+        hasAttachedSheet: Bool,
+        isTextResponder: Bool
+    ) -> (shouldHandle: Bool, isRedo: Bool) {
+        UnitConverterUndoKeyMonitor.shouldHandleUndoKeyEvent(
+            charactersIgnoringModifiers: charactersIgnoringModifiers,
+            modifierFlags: modifierFlags,
+            isSameWindow: isSameWindow,
+            hasModalWindow: hasModalWindow,
+            hasAttachedSheet: hasAttachedSheet,
+            isTextResponder: isTextResponder
+        )
+    }
+
+    nonisolated static func truncatedDeleteAlertEquation(
+        _ equation: String,
+        maxLength: Int = 120
+    ) -> String {
+        let safeMaxLength = max(1, maxLength)
+        guard equation.count > safeMaxLength else {
+            return equation
+        }
+        return String(equation.prefix(safeMaxLength)) + "…"
+    }
+
     private var bulkDeleteAlertTitle: String {
-        let count = viewModel.selectedHistoryIDs.count
+        let count = pendingBulkDeleteIDs.isEmpty
+            ? viewModel.selectedHistoryIDs.count
+            : pendingBulkDeleteIDs.count
         return count == 1 ? "Delete 1 Selected Entry?" : "Delete \(count) Selected Entries?"
     }
 
@@ -182,6 +316,9 @@ struct UnitConverterView: View {
             fromUnitIndex: viewModel.fromUnitIndex,
             toUnitIndex: viewModel.toUnitIndex,
             selectedCategory: viewModel.selectedCategory,
+            digitalStorageMode: viewModel.digitalStorageMode,
+            decimalPrecision: viewModel.decimalPrecision,
+            typographyBasePx: viewModel.typographyBasePx,
             activeInputSide: viewModel.activeInputSide,
             canUndo: viewModel.canUndo,
             canRedo: viewModel.canRedo
@@ -200,8 +337,10 @@ struct UnitConverterView: View {
                         isGuidePresented: $isGuidePresented,
                         onApplySmartQuery: handleApplySmartQuery,
                         onCopySmartResult: { value in
-                            PasteboardHelper.copy(text: value)
-                            triggerFeedback("Copied \(value)")
+                            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else { return }
+                            PasteboardHelper.copy(text: trimmed)
+                            triggerFeedback("Copied \(trimmed)")
                         },
                         onSelectSearchResult: handleSelectSearchResult,
                         onUndo: handleUndo,
@@ -214,8 +353,11 @@ struct UnitConverterView: View {
                     UnitConverterHeroCard(
                         viewModel: viewModel,
                         onCopyValue: { value, label in
-                            PasteboardHelper.copy(text: value)
-                            triggerFeedback("Copied \(label)")
+                            let trimmedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmedValue.isEmpty else { return }
+                            PasteboardHelper.copy(text: trimmedValue)
+                            let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+                            triggerFeedback("Copied \(trimmedLabel.isEmpty ? trimmedValue : trimmedLabel)")
                         },
                         onSaveToHistory: handleSaveToHistory,
                         onTogglePin: handleTogglePin,
@@ -230,14 +372,23 @@ struct UnitConverterView: View {
                     UnitCompareMatrixView(
                         viewModel: viewModel,
                         onCopyValue: { value, _ in
-                            PasteboardHelper.copy(text: value)
-                            triggerFeedback("Copied \(value)")
+                            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else { return }
+                            PasteboardHelper.copy(text: trimmed)
+                            triggerFeedback("Copied \(trimmed)")
                         },
                         onSetAsSource: { index, _ in
+                            guard index != viewModel.fromUnitIndex else { return }
                             viewModel.setSourceFromCompare(unitIndex: index)
-                            triggerFeedback("Source set to \(viewModel.fromUnit.symbol)")
+                            if viewModel.fromUnitIndex == index {
+                                triggerFeedback("Source set to \(viewModel.fromUnit.symbol)")
+                            }
                         },
                         onSetAsTarget: { index in
+                            guard viewModel.currentUnits.indices.contains(index),
+                                  index != viewModel.toUnitIndex else {
+                                return
+                            }
                             viewModel.toUnitIndex = index
                             triggerFeedback("Target set to \(viewModel.toUnit.symbol)")
                         }
@@ -253,6 +404,11 @@ struct UnitConverterView: View {
                 feedbackToastOverlay
             }
         }
+        .background(
+            UnitConverterWindowAccessor { window in
+                undoKeyMonitor.attach(window: window)
+            }
+        )
         .focusedSceneValue(\.unitConverterCommandTarget, commandTarget)
         .onAppear {
             syncCommandTarget()
@@ -266,6 +422,7 @@ struct UnitConverterView: View {
             commandTarget.clearHandlers()
             feedbackTask?.cancel()
             feedbackTask = nil
+            showFeedback = false
         }
         .onChange(of: isHistoryPresented) { _, isPresented in
             if !isPresented && !showBulkDeleteConfirmation {
@@ -281,26 +438,39 @@ struct UnitConverterView: View {
         }
         .alert("Delete History Entry?", isPresented: $showDeleteConfirmation, presenting: pendingDeleteEntry) { item in
             Button("Delete", role: .destructive) {
-                viewModel.deleteHistoryItem(item)
                 pendingDeleteEntry = nil
-                triggerFeedback("Deleted history entry")
+                if viewModel.deleteHistoryItem(item) {
+                    triggerFeedback("Deleted history entry")
+                } else {
+                    triggerFeedback("Couldn't delete history entry", isError: true)
+                }
             }
             Button("Cancel", role: .cancel) { pendingDeleteEntry = nil }
         } message: { item in
-            Text("Remove \"\(item.formattedEquation)\" from your conversion history?")
+            Text("Remove \"\(Self.truncatedDeleteAlertEquation(item.formattedEquation))\" from your conversion history?")
         }
         .alert(bulkDeleteAlertTitle, isPresented: $showBulkDeleteConfirmation) {
             Button("Delete", role: .destructive) {
-                let count = viewModel.selectedHistoryIDs.count
-                viewModel.deleteSelectedHistory()
+                let snapshotIDs = pendingBulkDeleteIDs
+                pendingBulkDeleteIDs = []
+                let count = snapshotIDs.isEmpty ? viewModel.selectedHistoryIDs.count : snapshotIDs.count
+                if !snapshotIDs.isEmpty {
+                    viewModel.selectedHistoryIDs = snapshotIDs
+                }
+                let deleted = viewModel.deleteSelectedHistory()
                 if !isHistoryPresented {
                     viewModel.isEditingHistory = false
                     viewModel.deselectAllHistory()
                     viewModel.historySearchText = ""
                 }
-                triggerFeedback("Deleted \(count) \(count == 1 ? "entry" : "entries")")
+                if deleted {
+                    triggerFeedback("Deleted \(count) \(count == 1 ? "entry" : "entries")")
+                } else {
+                    triggerFeedback("Couldn't delete selected entries", isError: true)
+                }
             }
             Button("Cancel", role: .cancel) {
+                pendingBulkDeleteIDs = []
                 if !isHistoryPresented {
                     viewModel.isEditingHistory = false
                     viewModel.deselectAllHistory()
@@ -312,8 +482,11 @@ struct UnitConverterView: View {
         }
         .alert("Clear All History?", isPresented: $showClearConfirmation) {
             Button("Clear All", role: .destructive) {
-                viewModel.clearHistory()
-                triggerFeedback("Cleared history")
+                if viewModel.clearHistory() {
+                    triggerFeedback("Cleared history")
+                } else {
+                    triggerFeedback("Couldn't clear history", isError: true)
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -332,11 +505,16 @@ struct UnitConverterView: View {
                 triggerFeedback("Loaded \(pair.fromSymbol) ⇄ \(pair.toSymbol)")
             },
             onUnpin: { pair in
-                viewModel.unpinPair(pair)
-                triggerFeedback("Unpinned pair")
+                if viewModel.unpinPair(pair) {
+                    triggerFeedback("Unpinned pair")
+                } else {
+                    triggerFeedback("Couldn't update pinned pairs", isError: true)
+                }
             },
             onMove: { sourceIndex, destinationIndex in
-                viewModel.movePinnedPair(from: sourceIndex, to: destinationIndex)
+                if !viewModel.movePinnedPair(from: sourceIndex, to: destinationIndex) {
+                    triggerFeedback("Couldn't reorder pinned pairs", isError: true)
+                }
             }
         )
     }
@@ -350,18 +528,26 @@ struct UnitConverterView: View {
                 triggerFeedback("Restored conversion")
             },
             onCopyValue: { record in
-                PasteboardHelper.copy(text: viewModel.copyableValue(for: record))
-                triggerFeedback("Copied \(record.toValue)")
+                let value = viewModel.copyableValue(for: record).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !value.isEmpty else { return }
+                PasteboardHelper.copy(text: value)
+                triggerFeedback("Copied \(value)")
             },
             onCopyEquation: { record in
-                PasteboardHelper.copy(text: viewModel.copyableEquation(for: record))
+                let equation = viewModel.copyableEquation(for: record).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !equation.isEmpty else { return }
+                PasteboardHelper.copy(text: equation)
                 triggerFeedback("Copied equation")
             },
             onRequestDelete: { record in
                 pendingDeleteEntry = record
                 showDeleteConfirmation = true
             },
-            onRequestBulkDelete: { showBulkDeleteConfirmation = true },
+            onRequestBulkDelete: {
+                pendingBulkDeleteIDs = viewModel.selectedHistoryIDs
+                guard !pendingBulkDeleteIDs.isEmpty else { return }
+                showBulkDeleteConfirmation = true
+            },
             onRequestClearAll: { showClearConfirmation = true }
         )
     }
@@ -394,8 +580,11 @@ struct UnitConverterView: View {
     // MARK: - Command Synchronization & Undo Monitor
 
     private func syncCommandTarget() {
+        let trimmedFrom = viewModel.fromValueString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTo = viewModel.toValueString.trimmingCharacters(in: .whitespacesAndNewlines)
+
         commandTarget.canSave = viewModel.makeRecord() != nil
-        commandTarget.canCopyResult = !viewModel.fromValueString.isEmpty && !viewModel.toValueString.isEmpty
+        commandTarget.canCopyResult = !trimmedFrom.isEmpty && !trimmedTo.isEmpty
         commandTarget.canSwap = viewModel.fromUnitIndex != viewModel.toUnitIndex
         commandTarget.canUndo = viewModel.canUndo
         commandTarget.canRedo = viewModel.canRedo
@@ -406,9 +595,30 @@ struct UnitConverterView: View {
         commandTarget.copyResult = { handleCopyResult() }
         commandTarget.copyEquation = { handleCopyEquation() }
         commandTarget.togglePin = { handleTogglePin() }
-        commandTarget.toggleHistory = { isHistoryPresented.toggle() }
-        commandTarget.toggleFavorites = { isFavoritesPresented.toggle() }
-        commandTarget.toggleGuide = { isGuidePresented.toggle() }
+        commandTarget.toggleHistory = {
+            let next = !isHistoryPresented
+            if next {
+                isFavoritesPresented = false
+                isGuidePresented = false
+            }
+            isHistoryPresented = next
+        }
+        commandTarget.toggleFavorites = {
+            let next = !isFavoritesPresented
+            if next {
+                isHistoryPresented = false
+                isGuidePresented = false
+            }
+            isFavoritesPresented = next
+        }
+        commandTarget.toggleGuide = {
+            let next = !isGuidePresented
+            if next {
+                isHistoryPresented = false
+                isFavoritesPresented = false
+            }
+            isGuidePresented = next
+        }
         commandTarget.undo = { handleUndo() }
         commandTarget.redo = { handleRedo() }
     }
@@ -474,21 +684,24 @@ struct UnitConverterView: View {
     }
 
     private func handleCopyResult() {
-        let resultText = viewModel.activeInputSide == .target
+        let rawResultText = viewModel.activeInputSide == .target
             ? viewModel.fromValueString
             : viewModel.toValueString
+        let resultText = rawResultText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !resultText.isEmpty else { return }
         PasteboardHelper.copy(text: resultText)
         triggerFeedback("Copied \(resultText)")
     }
 
     private func handleCopyEquation() {
-        guard !viewModel.fromValueString.isEmpty, !viewModel.toValueString.isEmpty else { return }
+        let fromText = viewModel.fromValueString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let toText = viewModel.toValueString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !fromText.isEmpty, !toText.isEmpty else { return }
         let equation: String
         if viewModel.activeInputSide == .target {
-            equation = "\(viewModel.toValueString) \(viewModel.toUnit.symbol) = \(viewModel.fromValueString) \(viewModel.fromUnit.symbol)"
+            equation = "\(toText) \(viewModel.toUnit.symbol) = \(fromText) \(viewModel.fromUnit.symbol)"
         } else {
-            equation = "\(viewModel.fromValueString) \(viewModel.fromUnit.symbol) = \(viewModel.toValueString) \(viewModel.toUnit.symbol)"
+            equation = "\(fromText) \(viewModel.fromUnit.symbol) = \(toText) \(viewModel.toUnit.symbol)"
         }
         PasteboardHelper.copy(text: equation)
         triggerFeedback("Copied equation")
@@ -496,8 +709,11 @@ struct UnitConverterView: View {
 
     private func handleTogglePin() {
         let wasPinned = viewModel.isCurrentPairPinned
-        viewModel.togglePinCurrentPair()
-        triggerFeedback(wasPinned ? "Unpinned pair" : "Pinned \(viewModel.fromUnit.symbol) ⇄ \(viewModel.toUnit.symbol)")
+        if viewModel.togglePinCurrentPair() {
+            triggerFeedback(wasPinned ? "Unpinned pair" : "Pinned \(viewModel.fromUnit.symbol) ⇄ \(viewModel.toUnit.symbol)")
+        } else {
+            triggerFeedback("Couldn't update pinned pairs", isError: true)
+        }
     }
 
     private func handleUndo() {
@@ -522,6 +738,7 @@ struct UnitConverterView: View {
         feedbackTask = Task {
             try? await Task.sleep(for: .seconds(1.6))
             guard !Task.isCancelled else { return }
+            feedbackTask = nil
             withAnimation(.easeOut(duration: 0.2)) {
                 showFeedback = false
             }
