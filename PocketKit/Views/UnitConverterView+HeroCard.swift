@@ -21,6 +21,7 @@ struct UnitConverterHeroCard: View {
     @State private var isSwapHovered: Bool = false
 
     private static let standardTypographyBases: [Double] = [12, 14, 16, 18, 20, 24]
+    nonisolated private static let posixLocale = Locale(identifier: "en_US_POSIX")
 
     private var fromAllowsFeetInches: Bool {
         viewModel.selectedCategory == .length && viewModel.fromUnit.symbol == "ft"
@@ -39,6 +40,9 @@ struct UnitConverterHeroCard: View {
 
     private var typographyBaseOptions: [Double] {
         let current = viewModel.typographyBasePx
+        guard current.isFinite, current > 0 else {
+            return Self.standardTypographyBases
+        }
         if Self.standardTypographyBases.contains(current) {
             return Self.standardTypographyBases
         }
@@ -47,7 +51,7 @@ struct UnitConverterHeroCard: View {
 
     private var canSaveToHistory: Bool {
         !viewModel.fromValueString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !viewModel.toValueString.isEmpty
+            && !viewModel.toValueString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -137,7 +141,7 @@ struct UnitConverterHeroCard: View {
 
                         Picker("Base Font Size", selection: $viewModel.typographyBasePx) {
                             ForEach(typographyBaseOptions, id: \.self) { basePx in
-                                Text(typographyBaseLabel(basePx)).tag(basePx)
+                                Text(Self.formattedTypographyBaseLabel(basePx)).tag(basePx)
                             }
                         }
                         .pickerStyle(.menu)
@@ -313,7 +317,7 @@ struct UnitConverterHeroCard: View {
                         .foregroundStyle(Color.accentColor)
                 }
                 .buttonStyle(.plain)
-                .disabled(viewModel.toValueString.isEmpty)
+                .disabled(viewModel.toValueString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .help("Copy converted value")
                 .accessibilityLabel("Copy converted value")
             }
@@ -337,7 +341,7 @@ struct UnitConverterHeroCard: View {
     // MARK: - Below Absolute Zero Warning
 
     private var absoluteZeroWarningBanner: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 12.5))
                 .foregroundStyle(.orange)
@@ -345,6 +349,7 @@ struct UnitConverterHeroCard: View {
             Text("Below absolute zero (-273.15 °C / 0 K) — physically impossible temperature")
                 .font(PocketTypography.helper)
                 .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: 0)
         }
@@ -363,15 +368,18 @@ struct UnitConverterHeroCard: View {
     // MARK: - Footer Strip
 
     private var footerStrip: some View {
-        ViewThatFits(in: .horizontal) {
+        let formula = viewModel.activeFormula
+        let compound = viewModel.activeCompoundReadout
+
+        return ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 10) {
-                formulaAndCompoundGroup(fixedWidth: true)
+                formulaAndCompoundGroup(formula: formula, compound: compound, fixedWidth: true)
                 Spacer(minLength: 8)
                 precisionControl
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                formulaAndCompoundGroup(fixedWidth: false)
+                formulaAndCompoundGroup(formula: formula, compound: compound, fixedWidth: false)
                 HStack {
                     Spacer(minLength: 0)
                     precisionControl
@@ -380,14 +388,18 @@ struct UnitConverterHeroCard: View {
         }
     }
 
-    private func formulaAndCompoundGroup(fixedWidth: Bool) -> some View {
+    private func formulaAndCompoundGroup(
+        formula: UnitFormulaInfo,
+        compound: CompoundMeasurement?,
+        fixedWidth: Bool
+    ) -> some View {
         HStack(spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "function")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
 
-                Text("\(viewModel.activeFormula.equivalence) • \(viewModel.activeFormula.formula)")
+                Text("\(formula.equivalence) • \(formula.formula)")
                     .font(PocketTypography.monoMeta)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -400,7 +412,7 @@ struct UnitConverterHeroCard: View {
             )
             .fixedSize(horizontal: fixedWidth, vertical: false)
 
-            if let compound = viewModel.activeCompoundReadout {
+            if let compound {
                 Button {
                     onCopyValue(compound.formatted, compound.label)
                 } label: {
@@ -449,20 +461,21 @@ struct UnitConverterHeroCard: View {
     @ViewBuilder
     private var unitPickerOptions: some View {
         let units = viewModel.currentUnits
-        if viewModel.selectedCategory == .digitalStorage, units.count > 7 {
+        let primaryCount = viewModel.selectedCategory.units(mode: viewModel.digitalStorageMode).count
+        if viewModel.selectedCategory == .digitalStorage, primaryCount > 0, units.count > primaryCount {
             let primaryTitle = viewModel.digitalStorageMode.rawValue
             let alternateTitle = (viewModel.digitalStorageMode == .siDecimal
                 ? DigitalStorageMode.binaryIEC
                 : DigitalStorageMode.siDecimal).rawValue
 
             Section(primaryTitle) {
-                ForEach(0..<7, id: \.self) { index in
+                ForEach(0..<primaryCount, id: \.self) { index in
                     Text(units[index].name).tag(index)
                 }
             }
 
             Section(alternateTitle) {
-                ForEach(7..<units.count, id: \.self) { index in
+                ForEach(primaryCount..<units.count, id: \.self) { index in
                     Text(units[index].name).tag(index)
                 }
             }
@@ -473,11 +486,14 @@ struct UnitConverterHeroCard: View {
         }
     }
 
-    private func typographyBaseLabel(_ value: Double) -> String {
+    nonisolated static func formattedTypographyBaseLabel(_ value: Double) -> String {
+        guard value.isFinite, value > 0, abs(value) < Double(Int.max / 2) else {
+            return "16 px"
+        }
         if value.truncatingRemainder(dividingBy: 1.0) == 0 {
             return "\(Int(value)) px"
         }
-        return String(format: "%.1f px", locale: Locale(identifier: "en_US_POSIX"), value)
+        return String(format: "%.1f px", locale: posixLocale, value)
     }
 
     // MARK: - Live Input Buffering & Validation
@@ -528,7 +544,19 @@ struct UnitConverterHeroCard: View {
             return true
         }
 
-        if allowsFeetInches, isValidCompoundFeetAndInches(text) {
+        guard text.index(
+            text.startIndex,
+            offsetBy: UnitExpressionParser.maxInputLength + 1,
+            limitedBy: text.endIndex
+        ) == nil else {
+            return false
+        }
+
+        if text.contains(where: { $0.isNewline || ($0.isWhitespace && $0 != " " && $0 != "\t" && $0 != "\u{00A0}") }) {
+            return false
+        }
+
+        if allowsFeetInches, UnitExpressionParser.parseFeetAndInches(text) != nil {
             return true
         }
 
@@ -536,7 +564,7 @@ struct UnitConverterHeroCard: View {
         var lastNonWhitespace: Character?
 
         for character in text {
-            if character.isWhitespace {
+            if character == " " || character == "\t" || character == "\u{00A0}" {
                 continue
             }
 
@@ -582,139 +610,6 @@ struct UnitConverterHeroCard: View {
             return false
         }
         return scalar.value >= 48 && scalar.value <= 57
-    }
-
-    /// Mirrors `UnitExpressionParser.parseFeetAndInches(_:)` in a `nonisolated` context so
-    /// word-style pastes like `"5 ft 11 in"` or `"6 feet 2 inches"` pass input filtering under
-    /// Swift 6 strict concurrency without requiring MainActor isolation.
-    nonisolated private static func isValidCompoundFeetAndInches(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-
-        var index = trimmed.startIndex
-
-        func skipSpaces() {
-            while index < trimmed.endIndex, trimmed[index] == " " || trimmed[index] == "\t" {
-                index = trimmed.index(after: index)
-            }
-        }
-
-        func consumeWord(from candidates: [String]) -> Bool {
-            let remaining = trimmed[index...]
-            for word in candidates {
-                guard remaining.count >= word.count else { continue }
-                let endIndex = trimmed.index(index, offsetBy: word.count)
-                if trimmed[index..<endIndex].lowercased() == word {
-                    if endIndex < trimmed.endIndex, trimmed[endIndex].isLetter {
-                        continue
-                    }
-                    index = endIndex
-                    return true
-                }
-            }
-            return false
-        }
-
-        // 1. Feet component: non-negative integer with optional grouping commas
-        var feetDigits = ""
-        var hasFeetDigits = false
-        var lastWasComma = false
-        var sawComma = false
-        var currentGroupDigits = 0
-        while index < trimmed.endIndex {
-            let char = trimmed[index]
-            if isASCIIDigit(char) {
-                feetDigits.append(char)
-                hasFeetDigits = true
-                lastWasComma = false
-                currentGroupDigits += 1
-                index = trimmed.index(after: index)
-            } else if char == "," {
-                guard hasFeetDigits, !lastWasComma else { return false }
-                if !sawComma {
-                    guard (1...3).contains(currentGroupDigits) else { return false }
-                    sawComma = true
-                } else {
-                    guard currentGroupDigits == 3 else { return false }
-                }
-                currentGroupDigits = 0
-                lastWasComma = true
-                index = trimmed.index(after: index)
-            } else {
-                break
-            }
-        }
-        guard hasFeetDigits, !lastWasComma, (!sawComma || currentGroupDigits == 3),
-              let feet = Double(feetDigits), feet.isFinite else {
-            return false
-        }
-
-        skipSpaces()
-
-        // 2. Feet marker: prime symbol or word (feet, foot, ft)
-        guard index < trimmed.endIndex else { return false }
-        let feetChar = trimmed[index]
-        if feetChar == "'" {
-            let nextIndex = trimmed.index(after: index)
-            if nextIndex < trimmed.endIndex, trimmed[nextIndex] == "'" {
-                return false
-            }
-            index = nextIndex
-        } else if feetChar == "\u{2032}" || feetChar == "\u{2019}" || feetChar == "\u{2018}" {
-            index = trimmed.index(after: index)
-        } else if !consumeWord(from: ["feet", "foot", "ft"]) {
-            return false
-        }
-
-        skipSpaces()
-
-        // 3. Inches component: non-negative decimal (no explicit sign)
-        guard index < trimmed.endIndex else { return false }
-        let signCheck = trimmed[index]
-        if signCheck == "-" || signCheck == "−" || signCheck == "+" {
-            return false
-        }
-        var inchesRaw = ""
-        var hasInchesDigits = false
-        var hasDot = false
-        while index < trimmed.endIndex {
-            let char = trimmed[index]
-            if isASCIIDigit(char) {
-                inchesRaw.append(char)
-                hasInchesDigits = true
-                index = trimmed.index(after: index)
-            } else if char == "." {
-                guard !hasDot else { return false }
-                hasDot = true
-                inchesRaw.append(char)
-                index = trimmed.index(after: index)
-            } else {
-                break
-            }
-        }
-        guard hasInchesDigits, let inches = Double(inchesRaw), inches.isFinite, inches >= 0.0 else {
-            return false
-        }
-
-        skipSpaces()
-
-        // 4. Optional inches marker
-        if index < trimmed.endIndex {
-            let inchChar = trimmed[index]
-            if inchChar == "\"" || inchChar == "\u{2033}" || inchChar == "\u{201D}" || inchChar == "\u{201C}" {
-                index = trimmed.index(after: index)
-            } else if inchChar == "'" {
-                let nextIndex = trimmed.index(after: index)
-                guard nextIndex < trimmed.endIndex, trimmed[nextIndex] == "'" else { return false }
-                index = trimmed.index(after: nextIndex)
-            } else if !consumeWord(from: ["inches", "inch", "in"]) {
-                return false
-            }
-            skipSpaces()
-        }
-
-        guard index == trimmed.endIndex else { return false }
-        return (feet + (inches / 12.0)).isFinite
     }
 }
 

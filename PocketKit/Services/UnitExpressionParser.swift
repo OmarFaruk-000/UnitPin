@@ -5,7 +5,7 @@
 
 import Foundation
 
-enum ExpressionParseError: Error, Equatable, Sendable {
+nonisolated enum ExpressionParseError: Error, Equatable, Sendable {
     case emptyInput
     case invalidSyntax(String)
     case unmatchedParenthesis
@@ -14,19 +14,67 @@ enum ExpressionParseError: Error, Equatable, Sendable {
     case nestingTooDeep
 }
 
-struct UnitExpressionParser: Sendable {
-    static let shared = UnitExpressionParser()
-    private static let maxParenthesisDepth = 32
-    private static let maxPowerDepth = 64
+private nonisolated final class FeetInchesFormatterCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private let posixLocale = Locale(identifier: "en_US_POSIX")
+    private let feetFormatter: NumberFormatter
+    private let inchesFormatter: NumberFormatter
 
-    init() {}
+    nonisolated init() {
+        let feet = NumberFormatter()
+        feet.locale = posixLocale
+        feet.numberStyle = .decimal
+        feet.usesGroupingSeparator = false
+        feet.decimalSeparator = "."
+        feet.minimumFractionDigits = 0
+        feet.maximumFractionDigits = 0
+        self.feetFormatter = feet
+
+        let inches = NumberFormatter()
+        inches.locale = posixLocale
+        inches.numberStyle = .decimal
+        inches.usesGroupingSeparator = false
+        inches.decimalSeparator = "."
+        inches.minimumFractionDigits = 0
+        inches.maximumFractionDigits = 12
+        self.inchesFormatter = inches
+    }
+
+    nonisolated func formatFeet(_ value: Double) -> String {
+        lock.lock()
+        let formatted = feetFormatter.string(from: NSNumber(value: value))
+        lock.unlock()
+        return formatted ?? String(format: "%.0f", locale: posixLocale, value)
+    }
+
+    nonisolated func formatInches(_ value: Double) -> String {
+        lock.lock()
+        let formatted = inchesFormatter.string(from: NSNumber(value: value))
+        lock.unlock()
+        let raw = formatted ?? String(value)
+        return raw.hasSuffix(".0") ? String(raw.dropLast(2)) : raw
+    }
+}
+
+nonisolated struct UnitExpressionParser: Sendable {
+    nonisolated static let shared = UnitExpressionParser()
+    nonisolated static let maxInputLength: Int = 512
+    nonisolated private static let maxParenthesisDepth = 32
+    nonisolated private static let maxPowerDepth = 64
+    nonisolated private static let maxCanonicalFeetInchesComponent: Double = 1e15
+    nonisolated private static let feetInchesFormatters = FeetInchesFormatterCache()
+
+    nonisolated init() {}
 
     // MARK: - Static API
 
-    static func evaluate(_ input: String) throws -> Double {
+    nonisolated static func evaluate(_ input: String) throws -> Double {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw ExpressionParseError.emptyInput
+        }
+        guard trimmed.count <= Self.maxInputLength else {
+            throw ExpressionParseError.invalidSyntax("Input exceeds maximum length")
         }
 
         let tokens = try tokenize(trimmed)
@@ -40,13 +88,13 @@ struct UnitExpressionParser: Sendable {
         return result == 0.0 ? 0.0 : result
     }
 
-    static func parseValue(_ input: String) -> Double? {
+    nonisolated static func parseValue(_ input: String) -> Double? {
         try? evaluate(input)
     }
 
-    static func isExpression(_ input: String) -> Bool {
+    nonisolated static func isExpression(_ input: String) -> Bool {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        guard !trimmed.isEmpty, trimmed.count <= Self.maxInputLength else {
             return false
         }
 
@@ -62,12 +110,16 @@ struct UnitExpressionParser: Sendable {
             return false
         }
 
-        return (try? evaluate(trimmed)) != nil
+        var parser = RecursiveDescentParser(tokens: tokens)
+        guard let result = try? parser.parse(), result.isFinite else {
+            return false
+        }
+        return true
     }
 
-    static func parseFeetAndInches(_ input: String) -> Double? {
+    nonisolated static func parseFeetAndInches(_ input: String) -> Double? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        guard !trimmed.isEmpty, trimmed.count <= Self.maxInputLength else {
             return nil
         }
 
@@ -75,33 +127,26 @@ struct UnitExpressionParser: Sendable {
         return scanner.parse()
     }
 
-    static func canonicalFeetAndInchesQuoteString(_ input: String) -> String? {
+    nonisolated static func canonicalFeetAndInchesQuoteString(_ input: String) -> String? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        guard !trimmed.isEmpty, trimmed.count <= Self.maxInputLength else {
             return nil
         }
 
         var scanner = CompoundFeetInchesScanner(source: trimmed)
-        guard let components = scanner.parseComponents() else {
+        guard let components = scanner.parseComponents(),
+              components.feet.isFinite, components.feet <= Self.maxCanonicalFeetInchesComponent,
+              components.inches.isFinite, components.inches <= Self.maxCanonicalFeetInchesComponent else {
             return nil
         }
 
-        let posixLocale = Locale(identifier: "en_US_POSIX")
         let normalizedFeet = components.feet == 0.0 ? 0.0 : components.feet
         let feetText: String
         if normalizedFeet.truncatingRemainder(dividingBy: 1.0) == 0.0,
            normalizedFeet <= 9_007_199_254_740_992.0 {
             feetText = String(Int64(normalizedFeet))
         } else {
-            let feetFormatter = NumberFormatter()
-            feetFormatter.locale = posixLocale
-            feetFormatter.numberStyle = .decimal
-            feetFormatter.usesGroupingSeparator = false
-            feetFormatter.decimalSeparator = "."
-            feetFormatter.minimumFractionDigits = 0
-            feetFormatter.maximumFractionDigits = 0
-            feetText = feetFormatter.string(from: NSNumber(value: normalizedFeet))
-                ?? String(format: "%.0f", locale: posixLocale, normalizedFeet)
+            feetText = Self.feetInchesFormatters.formatFeet(normalizedFeet)
         }
 
         let normalizedInches = components.inches == 0.0 ? 0.0 : components.inches
@@ -110,16 +155,7 @@ struct UnitExpressionParser: Sendable {
            normalizedInches <= 9_007_199_254_740_992.0 {
             inchesText = String(Int64(normalizedInches))
         } else {
-            let inchesFormatter = NumberFormatter()
-            inchesFormatter.locale = posixLocale
-            inchesFormatter.numberStyle = .decimal
-            inchesFormatter.usesGroupingSeparator = false
-            inchesFormatter.decimalSeparator = "."
-            inchesFormatter.minimumFractionDigits = 0
-            inchesFormatter.maximumFractionDigits = 12
-            let rawInches = inchesFormatter.string(from: NSNumber(value: normalizedInches))
-                ?? String(normalizedInches)
-            inchesText = rawInches.hasSuffix(".0") ? String(rawInches.dropLast(2)) : rawInches
+            inchesText = Self.feetInchesFormatters.formatInches(normalizedInches)
         }
 
         return "\(feetText)' \(inchesText)\""
@@ -127,29 +163,29 @@ struct UnitExpressionParser: Sendable {
 
     // MARK: - Instance Forwarding API
 
-    func evaluate(_ input: String) throws -> Double {
+    nonisolated func evaluate(_ input: String) throws -> Double {
         try Self.evaluate(input)
     }
 
-    func parseValue(_ input: String) -> Double? {
+    nonisolated func parseValue(_ input: String) -> Double? {
         Self.parseValue(input)
     }
 
-    func isExpression(_ input: String) -> Bool {
+    nonisolated func isExpression(_ input: String) -> Bool {
         Self.isExpression(input)
     }
 
-    func parseFeetAndInches(_ input: String) -> Double? {
+    nonisolated func parseFeetAndInches(_ input: String) -> Double? {
         Self.parseFeetAndInches(input)
     }
 
-    func canonicalFeetAndInchesQuoteString(_ input: String) -> String? {
+    nonisolated func canonicalFeetAndInchesQuoteString(_ input: String) -> String? {
         Self.canonicalFeetAndInchesQuoteString(input)
     }
 
     // MARK: - Tokenization
 
-    private enum Token: Equatable, Sendable {
+    private nonisolated enum Token: Equatable, Sendable {
         case number(Double)
         case plus
         case minus
@@ -160,7 +196,7 @@ struct UnitExpressionParser: Sendable {
         case rightParen
     }
 
-    private static func isPlainNumber(_ tokens: [Token]) -> Bool {
+    nonisolated private static func isPlainNumber(_ tokens: [Token]) -> Bool {
         switch tokens.count {
         case 1:
             if case .number = tokens[0] {
@@ -177,7 +213,7 @@ struct UnitExpressionParser: Sendable {
         }
     }
 
-    private static func tokenize(_ source: String) throws -> [Token] {
+    nonisolated private static func tokenize(_ source: String) throws -> [Token] {
         var tokens: [Token] = []
         var index = source.startIndex
         let end = source.endIndex
@@ -225,7 +261,7 @@ struct UnitExpressionParser: Sendable {
         return tokens
     }
 
-    private static func scanNumber(in source: String, index: inout String.Index) throws -> Double {
+    nonisolated private static func scanNumber(in source: String, index: inout String.Index) throws -> Double {
         let end = source.endIndex
         var cleaned = ""
         var hasDigits = false
@@ -339,7 +375,7 @@ struct UnitExpressionParser: Sendable {
         return value
     }
 
-    private static func isASCIIDigit(_ char: Character) -> Bool {
+    nonisolated private static func isASCIIDigit(_ char: Character) -> Bool {
         guard let scalar = char.unicodeScalars.first, char.unicodeScalars.count == 1 else {
             return false
         }
@@ -348,21 +384,21 @@ struct UnitExpressionParser: Sendable {
 
     // MARK: - Recursive-Descent Parser
 
-    private struct RecursiveDescentParser {
+    private nonisolated struct RecursiveDescentParser {
         let tokens: [Token]
         var position: Int = 0
         var parenthesisDepth: Int = 0
         var powerDepth: Int = 0
 
-        private var currentToken: Token? {
+        nonisolated private var currentToken: Token? {
             position < tokens.count ? tokens[position] : nil
         }
 
-        private mutating func advance() {
+        nonisolated private mutating func advance() {
             position += 1
         }
 
-        mutating func parse() throws -> Double {
+        nonisolated mutating func parse() throws -> Double {
             let value = try parseExpression()
 
             if let leftover = currentToken {
@@ -376,7 +412,7 @@ struct UnitExpressionParser: Sendable {
         }
 
         // expression := term ( ('+' | '-') term )*
-        private mutating func parseExpression() throws -> Double {
+        nonisolated private mutating func parseExpression() throws -> Double {
             var value = try parseTerm()
 
             while let token = currentToken, token == .plus || token == .minus {
@@ -392,7 +428,7 @@ struct UnitExpressionParser: Sendable {
         }
 
         // term := unary ( ('*' | '/') unary )*
-        private mutating func parseTerm() throws -> Double {
+        nonisolated private mutating func parseTerm() throws -> Double {
             var value = try parseUnary()
 
             while let token = currentToken, token == .multiply || token == .divide {
@@ -417,7 +453,7 @@ struct UnitExpressionParser: Sendable {
         }
 
         // unary := ('+' | '-')* power
-        private mutating func parseUnary() throws -> Double {
+        nonisolated private mutating func parseUnary() throws -> Double {
             var sign = 1.0
             var sawUnary = false
 
@@ -438,7 +474,7 @@ struct UnitExpressionParser: Sendable {
         }
 
         // power := primary ( '^' unary )?  (right-associative: 2^3^2 == 512)
-        private mutating func parsePower() throws -> Double {
+        nonisolated private mutating func parsePower() throws -> Double {
             let base = try parsePrimary()
 
             guard currentToken == .power else {
@@ -462,7 +498,7 @@ struct UnitExpressionParser: Sendable {
         }
 
         // primary := NUMBER | '(' expression ')'
-        private mutating func parsePrimary() throws -> Double {
+        nonisolated private mutating func parsePrimary() throws -> Double {
             guard let token = currentToken else {
                 throw ExpressionParseError.invalidSyntax("Unexpected end of expression")
             }
@@ -504,16 +540,16 @@ struct UnitExpressionParser: Sendable {
 
     // MARK: - Feet & Inches Scanner
 
-    private struct CompoundFeetInchesScanner {
+    private nonisolated struct CompoundFeetInchesScanner {
         let source: String
         var index: String.Index
 
-        init(source: String) {
+        nonisolated init(source: String) {
             self.source = source
             self.index = source.startIndex
         }
 
-        mutating func parse() -> Double? {
+        nonisolated mutating func parse() -> Double? {
             guard let components = parseComponents() else {
                 return nil
             }
@@ -521,7 +557,7 @@ struct UnitExpressionParser: Sendable {
             return totalFeet.isFinite ? totalFeet : nil
         }
 
-        mutating func parseComponents() -> (feet: Double, inches: Double)? {
+        nonisolated mutating func parseComponents() -> (feet: Double, inches: Double)? {
             // Feet component: non-negative integer (optional grouping commas)
             guard let feet = scanUnsignedIntegerWithOptionalCommas() else {
                 return nil
@@ -573,13 +609,14 @@ struct UnitExpressionParser: Sendable {
             return (feet: feet, inches: inches)
         }
 
-        private mutating func skipSpaces() {
-            while index < source.endIndex, source[index] == " " || source[index] == "\t" {
+        nonisolated private mutating func skipSpaces() {
+            while index < source.endIndex,
+                  source[index] == " " || source[index] == "\t" || source[index] == "\u{00A0}" {
                 index = source.index(after: index)
             }
         }
 
-        private mutating func scanUnsignedIntegerWithOptionalCommas() -> Double? {
+        nonisolated private mutating func scanUnsignedIntegerWithOptionalCommas() -> Double? {
             var digits = ""
             var hasDigits = false
             var lastWasComma = false
@@ -623,7 +660,7 @@ struct UnitExpressionParser: Sendable {
             return value
         }
 
-        private mutating func scanUnsignedDecimal() -> Double? {
+        nonisolated private mutating func scanUnsignedDecimal() -> Double? {
             var raw = ""
             var hasDigits = false
             var hasDot = false
@@ -652,7 +689,7 @@ struct UnitExpressionParser: Sendable {
             return value
         }
 
-        private mutating func consumeFeetMarker() -> Bool {
+        nonisolated private mutating func consumeFeetMarker() -> Bool {
             guard index < source.endIndex else {
                 return false
             }
@@ -676,7 +713,7 @@ struct UnitExpressionParser: Sendable {
             return consumeCaseInsensitiveWord(from: ["feet", "foot", "ft"])
         }
 
-        private mutating func consumeInchesMarker() -> Bool {
+        nonisolated private mutating func consumeInchesMarker() -> Bool {
             guard index < source.endIndex else {
                 return false
             }
@@ -699,11 +736,11 @@ struct UnitExpressionParser: Sendable {
             return consumeCaseInsensitiveWord(from: ["inches", "inch", "in"])
         }
 
-        private mutating func consumeCaseInsensitiveWord(from candidates: [String]) -> Bool {
-            let remaining = source[index...]
+        nonisolated private mutating func consumeCaseInsensitiveWord(from candidates: [String]) -> Bool {
             for word in candidates {
-                guard remaining.count >= word.count else { continue }
-                let endIndex = source.index(index, offsetBy: word.count)
+                guard let endIndex = source.index(index, offsetBy: word.count, limitedBy: source.endIndex) else {
+                    continue
+                }
                 if source[index..<endIndex].lowercased() == word {
                     // Ensure the unit keyword is not part of a longer alphabetic identifier.
                     if endIndex < source.endIndex, source[endIndex].isLetter {

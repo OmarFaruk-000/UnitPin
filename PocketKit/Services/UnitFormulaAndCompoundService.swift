@@ -5,31 +5,80 @@
 
 import Foundation
 
-struct UnitFormulaInfo: Equatable, Sendable {
+nonisolated struct UnitFormulaInfo: Equatable, Sendable {
     let equivalence: String
     let formula: String
+
+    nonisolated init(equivalence: String, formula: String) {
+        self.equivalence = equivalence
+        self.formula = formula
+    }
 }
 
-struct CompoundMeasurement: Equatable, Sendable {
+nonisolated struct CompoundMeasurement: Equatable, Sendable {
     let label: String
     let formatted: String
+
+    nonisolated init(label: String, formatted: String) {
+        self.label = label
+        self.formatted = formatted
+    }
 }
 
-struct UnitFormulaAndCompoundService: Sendable {
-    static let shared = UnitFormulaAndCompoundService()
+private nonisolated final class FactorFormatterCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private let standardFormatter: NumberFormatter
+    private let smallMagnitudeFormatter: NumberFormatter
 
-    private static let metersPerFoot: Double = 0.3048
-    private static let kilogramsPerPound: Double = 0.45359237
-    private static let maxImperialCompoundUnits: Double = 1_000_000.0
-    private static let minDurationSeconds: Double = 60.0
-    private static let maxDurationSeconds: Double = 3_155_695_200.0
-    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+    nonisolated init(locale: Locale) {
+        let standard = NumberFormatter()
+        standard.locale = locale
+        standard.numberStyle = .decimal
+        standard.decimalSeparator = "."
+        standard.groupingSeparator = ","
+        standard.groupingSize = 3
+        standard.usesGroupingSeparator = true
+        standard.minimumFractionDigits = 0
+        standard.maximumFractionDigits = 6
+        self.standardFormatter = standard
 
-    init() {}
+        let small = NumberFormatter()
+        small.locale = locale
+        small.numberStyle = .decimal
+        small.decimalSeparator = "."
+        small.groupingSeparator = ","
+        small.groupingSize = 3
+        small.usesGroupingSeparator = false
+        small.usesSignificantDigits = true
+        small.minimumSignificantDigits = 1
+        small.maximumSignificantDigits = 6
+        self.smallMagnitudeFormatter = small
+    }
+
+    nonisolated func format(_ value: Double, isLargeOrUnitMagnitude: Bool) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        let formatter = isLargeOrUnitMagnitude ? standardFormatter : smallMagnitudeFormatter
+        return formatter.string(from: NSNumber(value: value))
+    }
+}
+
+nonisolated struct UnitFormulaAndCompoundService: Sendable {
+    nonisolated static let shared = UnitFormulaAndCompoundService()
+
+    nonisolated private static let metersPerFoot: Double = 0.3048
+    nonisolated private static let kilogramsPerPound: Double = 0.45359237
+    nonisolated private static let maxImperialCompoundUnits: Double = 1_000_000.0
+    nonisolated private static let minDurationSeconds: Double = 60.0
+    nonisolated private static let maxDurationSeconds: Double = 3_155_695_200.0
+    nonisolated private static let posixLocale = Locale(identifier: "en_US_POSIX")
+    nonisolated private static let factorFormatters = FactorFormatterCache(locale: posixLocale)
+
+    nonisolated init() {}
 
     // MARK: - Live Conversion Formulas
 
-    func formula(
+    nonisolated func formula(
         from: NamedDimension,
         to: NamedDimension,
         typographyBasePx: Double = 16.0
@@ -70,7 +119,12 @@ struct UnitFormulaAndCompoundService: Sendable {
                 )
             }
 
-            let inverse = UnitConversionService.shared.cleanFloatingPointNoise(1.0 / factor)
+            let inverse = UnitConversionService.shared.convert(
+                value: 1.0,
+                from: to,
+                to: from,
+                typographyBasePx: typographyBasePx
+            )
             if inverse.isFinite, inverse > 0.0 {
                 return UnitFormulaInfo(
                     equivalence: equivalence,
@@ -93,7 +147,7 @@ struct UnitFormulaAndCompoundService: Sendable {
 
     // MARK: - Compound Unit Readouts
 
-    func compoundReadout(
+    nonisolated func compoundReadout(
         value: Double,
         unit: NamedDimension,
         category: ConversionCategory
@@ -134,7 +188,7 @@ struct UnitFormulaAndCompoundService: Sendable {
 
     // MARK: - Temperature Formulas
 
-    private func temperatureFormula(
+    nonisolated private func temperatureFormula(
         from: TemperatureScale,
         to: TemperatureScale,
         fromSymbol: String,
@@ -214,7 +268,7 @@ struct UnitFormulaAndCompoundService: Sendable {
 
     // MARK: - Category Compound Helpers
 
-    private func lengthCompoundReadout(value: Double, metersPerUnit: Double) -> CompoundMeasurement? {
+    nonisolated private func lengthCompoundReadout(value: Double, metersPerUnit: Double) -> CompoundMeasurement? {
         let meters = UnitConversionService.shared.cleanFloatingPointNoise(value * metersPerUnit)
         guard meters.isFinite, meters > 0.0 else {
             return nil
@@ -225,7 +279,7 @@ struct UnitFormulaAndCompoundService: Sendable {
             return nil
         }
 
-        var wholeFeet = Int(floor(totalFeet))
+        var wholeFeet = Int64(floor(totalFeet))
         let remainingFeet = totalFeet - Double(wholeFeet)
         var inches = (remainingFeet * 12.0 * 100.0).rounded() / 100.0
 
@@ -240,7 +294,7 @@ struct UnitFormulaAndCompoundService: Sendable {
         )
     }
 
-    private func weightCompoundReadout(value: Double, kilogramsPerUnit: Double) -> CompoundMeasurement? {
+    nonisolated private func weightCompoundReadout(value: Double, kilogramsPerUnit: Double) -> CompoundMeasurement? {
         let kilograms = UnitConversionService.shared.cleanFloatingPointNoise(value * kilogramsPerUnit)
         guard kilograms.isFinite, kilograms > 0.0 else {
             return nil
@@ -251,7 +305,7 @@ struct UnitFormulaAndCompoundService: Sendable {
             return nil
         }
 
-        var wholePounds = Int(floor(totalPounds))
+        var wholePounds = Int64(floor(totalPounds))
         let remainingPounds = totalPounds - Double(wholePounds)
         var ounces = (remainingPounds * 16.0 * 100.0).rounded() / 100.0
 
@@ -266,7 +320,7 @@ struct UnitFormulaAndCompoundService: Sendable {
         )
     }
 
-    private func timeCompoundReadout(value: Double, secondsPerUnit: Double) -> CompoundMeasurement? {
+    nonisolated private func timeCompoundReadout(value: Double, secondsPerUnit: Double) -> CompoundMeasurement? {
         let totalSeconds = UnitConversionService.shared.cleanFloatingPointNoise(value * secondsPerUnit)
         guard totalSeconds.isFinite,
               totalSeconds >= Self.minDurationSeconds,
@@ -274,7 +328,7 @@ struct UnitFormulaAndCompoundService: Sendable {
             return nil
         }
 
-        let wholeTotal = Int(floor(totalSeconds))
+        let wholeTotal = Int64(floor(totalSeconds))
         let fractional = totalSeconds - Double(wholeTotal)
 
         var days = wholeTotal / 86_400
@@ -317,7 +371,7 @@ struct UnitFormulaAndCompoundService: Sendable {
 
     // MARK: - Formatting Helpers
 
-    private func formatFactor(_ rawValue: Double) -> String {
+    nonisolated private func formatFactor(_ rawValue: Double) -> String {
         let value = UnitConversionService.shared.cleanFloatingPointNoise(rawValue)
         let magnitude = abs(value)
 
@@ -325,28 +379,11 @@ struct UnitFormulaAndCompoundService: Sendable {
             return formatScientific(value)
         }
 
-        let formatter = NumberFormatter()
-        formatter.locale = Self.posixLocale
-        formatter.numberStyle = .decimal
-        formatter.decimalSeparator = "."
-        formatter.groupingSeparator = ","
-        formatter.groupingSize = 3
-
-        if magnitude >= 1.0 {
-            formatter.usesGroupingSeparator = true
-            formatter.minimumFractionDigits = 0
-            formatter.maximumFractionDigits = 6
-        } else {
-            formatter.usesGroupingSeparator = false
-            formatter.usesSignificantDigits = true
-            formatter.minimumSignificantDigits = 1
-            formatter.maximumSignificantDigits = 6
-        }
-
-        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+        return Self.factorFormatters.format(value, isLargeOrUnitMagnitude: magnitude >= 1.0)
+            ?? "\(value)"
     }
 
-    private func formatScientific(_ value: Double) -> String {
+    nonisolated private func formatScientific(_ value: Double) -> String {
         let raw = String(format: "%.6g", locale: Self.posixLocale, value)
         guard let eIndex = raw.firstIndex(of: "e") ?? raw.firstIndex(of: "E") else {
             return raw
@@ -360,13 +397,15 @@ struct UnitFormulaAndCompoundService: Sendable {
         return raw
     }
 
-    private func formatCompoundDecimal(_ value: Double) -> String {
+    nonisolated private func formatCompoundDecimal(_ value: Double) -> String {
         let rounded = (value * 100.0).rounded() / 100.0
         if rounded == 0.0 {
             return "0"
         }
-        if rounded == rounded.rounded() {
-            return "\(Int(rounded))"
+        if rounded == rounded.rounded(),
+           rounded.isFinite,
+           abs(rounded) < Double(Int64.max / 2) {
+            return "\(Int64(rounded))"
         }
 
         var formatted = String(format: "%.2f", locale: Self.posixLocale, rounded)

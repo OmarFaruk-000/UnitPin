@@ -17,7 +17,51 @@ final class UnitConverterViewModel {
     }
 
     static let maxUndoDepth: Int = 50
+    static let maxInMemoryDecimalPrecision: Int = 100
     private static let posixLocale = Locale(identifier: "en_US_POSIX")
+    private static let editableNumberFormatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.locale = posixLocale
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        formatter.decimalSeparator = "."
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = 8
+        return formatter
+    }()
+
+    private struct SmartQueryCacheKey: Equatable {
+        let query: String
+        let storageMode: DigitalStorageMode
+        let typographyBasePx: Double
+    }
+
+    private struct SearchCacheKey: Equatable {
+        let query: String
+        let storageMode: DigitalStorageMode
+    }
+
+    private static func clampedInMemoryDecimalPrecision(_ value: Int) -> Int {
+        min(max(value, 0), maxInMemoryDecimalPrecision)
+    }
+
+    private static func sanitizeRecordValue(_ raw: String) -> String {
+        let hasLineBreak = raw.unicodeScalars.contains { scalar in
+            scalar == "\n" || scalar == "\r" || scalar == "\u{2028}" || scalar == "\u{2029}"
+        }
+        guard hasLineBreak else {
+            return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\u{2028}", with: " ")
+            .replacingOccurrences(of: "\u{2029}", with: " ")
+        return normalized
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+    }
 
     let storage: HistoryStorageService
     let persistsChanges: Bool
@@ -61,91 +105,124 @@ final class UnitConverterViewModel {
 
     var fromUnitIndex: Int = 0 {
         didSet {
-            guard !isApplyingBatchState else { return }
-            guard fromUnitIndex != oldValue else { return }
-
-            let previousSnapshot = UnitConverterSnapshot(
-                category: selectedCategory,
-                digitalStorageMode: digitalStorageMode,
-                fromUnitIndex: oldValue,
-                toUnitIndex: toUnitIndex,
-                fromValueString: fromValueString,
-                decimalPrecision: decimalPrecision,
-                typographyBasePx: typographyBasePx,
-                toValueString: toValueString,
-                activeInputSideIsTarget: activeInputSide == .target
-            )
-            recordUndoSnapshot(previousSnapshot)
-
-            if activeInputSide == .target {
-                recordCurrentCategoryUnitPreference()
-                convertFromTarget()
+            let units = currentUnits
+            let clamped = units.indices.contains(fromUnitIndex) ? fromUnitIndex : 0
+            if fromUnitIndex != clamped {
+                let originalOldValue = oldValue
+                performBatchUpdate {
+                    fromUnitIndex = clamped
+                }
+                guard !isApplyingBatchState else { return }
+                guard fromUnitIndex != originalOldValue else { return }
+                handleFromUnitIndexChanged(from: originalOldValue, units: units)
                 return
             }
-
-            let units = currentUnits
-            if selectedCategory == .length,
-               units.indices.contains(oldValue),
-               units[oldValue].symbol == "ft",
-               let normalized = normalizedValueIfLeavingFeetInches(
-                   fromValueString,
-                   newCategory: selectedCategory,
-                   newFromUnit: fromUnit
-               ) {
-                performBatchUpdate {
-                    fromValueString = normalized
-                }
-            }
-
-            recordCurrentCategoryUnitPreference()
-            convertFromSource()
+            guard !isApplyingBatchState else { return }
+            guard fromUnitIndex != oldValue else { return }
+            handleFromUnitIndexChanged(from: oldValue, units: units)
         }
     }
 
     var toUnitIndex: Int = 1 {
         didSet {
-            guard !isApplyingBatchState else { return }
-            guard toUnitIndex != oldValue else { return }
-
-            let previousSnapshot = UnitConverterSnapshot(
-                category: selectedCategory,
-                digitalStorageMode: digitalStorageMode,
-                fromUnitIndex: fromUnitIndex,
-                toUnitIndex: oldValue,
-                fromValueString: fromValueString,
-                decimalPrecision: decimalPrecision,
-                typographyBasePx: typographyBasePx,
-                toValueString: toValueString,
-                activeInputSideIsTarget: activeInputSide == .target
-            )
-            recordUndoSnapshot(previousSnapshot)
-
-            if activeInputSide == .target {
-                let units = currentUnits
-                if selectedCategory == .length,
-                   units.indices.contains(oldValue),
-                   units[oldValue].symbol == "ft",
-                   let normalized = normalizedValueIfLeavingFeetInches(
-                       toValueString,
-                       newCategory: selectedCategory,
-                       newFromUnit: toUnit
-                   ) {
-                    performBatchUpdate {
-                        toValueString = normalized
-                    }
+            let units = currentUnits
+            let fallbackToIndex = units.count > 1 ? 1 : 0
+            let clamped = units.indices.contains(toUnitIndex) ? toUnitIndex : fallbackToIndex
+            if toUnitIndex != clamped {
+                let originalOldValue = oldValue
+                performBatchUpdate {
+                    toUnitIndex = clamped
                 }
-                recordCurrentCategoryUnitPreference()
-                convertFromTarget()
+                guard !isApplyingBatchState else { return }
+                guard toUnitIndex != originalOldValue else { return }
+                handleToUnitIndexChanged(from: originalOldValue, units: units)
                 return
             }
-
-            recordCurrentCategoryUnitPreference()
-            convertFromSource()
+            guard !isApplyingBatchState else { return }
+            guard toUnitIndex != oldValue else { return }
+            handleToUnitIndexChanged(from: oldValue, units: units)
         }
+    }
+
+    private func handleFromUnitIndexChanged(from oldIndex: Int, units: [NamedDimension]) {
+        let safeOldIndex = units.indices.contains(oldIndex) ? oldIndex : 0
+        let previousSnapshot = UnitConverterSnapshot(
+            category: selectedCategory,
+            digitalStorageMode: digitalStorageMode,
+            fromUnitIndex: safeOldIndex,
+            toUnitIndex: toUnitIndex,
+            fromValueString: fromValueString,
+            decimalPrecision: decimalPrecision,
+            typographyBasePx: typographyBasePx,
+            toValueString: toValueString,
+            activeInputSideIsTarget: activeInputSide == .target
+        )
+        recordUndoSnapshot(previousSnapshot)
+
+        if activeInputSide == .target {
+            recordCurrentCategoryUnitPreference()
+            convertFromTarget()
+            return
+        }
+
+        if selectedCategory == .length,
+           units.indices.contains(oldIndex),
+           units[oldIndex].symbol == "ft",
+           let normalized = normalizedValueIfLeavingFeetInches(
+               fromValueString,
+               newCategory: selectedCategory,
+               newFromUnit: fromUnit
+           ) {
+            performBatchUpdate {
+                fromValueString = normalized
+            }
+        }
+
+        recordCurrentCategoryUnitPreference()
+        convertFromSource()
+    }
+
+    private func handleToUnitIndexChanged(from oldIndex: Int, units: [NamedDimension]) {
+        let fallbackToIndex = units.count > 1 ? 1 : 0
+        let safeOldIndex = units.indices.contains(oldIndex) ? oldIndex : fallbackToIndex
+        let previousSnapshot = UnitConverterSnapshot(
+            category: selectedCategory,
+            digitalStorageMode: digitalStorageMode,
+            fromUnitIndex: fromUnitIndex,
+            toUnitIndex: safeOldIndex,
+            fromValueString: fromValueString,
+            decimalPrecision: decimalPrecision,
+            typographyBasePx: typographyBasePx,
+            toValueString: toValueString,
+            activeInputSideIsTarget: activeInputSide == .target
+        )
+        recordUndoSnapshot(previousSnapshot)
+
+        if activeInputSide == .target {
+            if selectedCategory == .length,
+               units.indices.contains(oldIndex),
+               units[oldIndex].symbol == "ft",
+               let normalized = normalizedValueIfLeavingFeetInches(
+                   toValueString,
+                   newCategory: selectedCategory,
+                   newFromUnit: toUnit
+               ) {
+                performBatchUpdate {
+                    toValueString = normalized
+                }
+            }
+            recordCurrentCategoryUnitPreference()
+            convertFromTarget()
+            return
+        }
+
+        recordCurrentCategoryUnitPreference()
+        convertFromSource()
     }
 
     var fromValueString: String = "1" {
         didSet {
+            guard fromValueString != oldValue else { return }
             if isApplyingBatchState || isUpdatingSource || isUpdatingTarget { return }
             convertFromSource()
         }
@@ -153,6 +230,7 @@ final class UnitConverterViewModel {
 
     var toValueString: String = "" {
         didSet {
+            guard toValueString != oldValue else { return }
             if isApplyingBatchState || isUpdatingSource || isUpdatingTarget { return }
             convertFromTarget()
         }
@@ -212,7 +290,7 @@ final class UnitConverterViewModel {
 
     var decimalPrecision: Int = 2 {
         didSet {
-            let clamped = max(0, decimalPrecision)
+            let clamped = Self.clampedInMemoryDecimalPrecision(decimalPrecision)
             if decimalPrecision != clamped {
                 let originalOldValue = oldValue
                 performBatchUpdate {
@@ -225,13 +303,13 @@ final class UnitConverterViewModel {
                         fromUnitIndex: fromUnitIndex,
                         toUnitIndex: toUnitIndex,
                         fromValueString: fromValueString,
-                        decimalPrecision: max(0, originalOldValue),
+                        decimalPrecision: Self.clampedInMemoryDecimalPrecision(originalOldValue),
                         typographyBasePx: typographyBasePx,
                         toValueString: toValueString,
                         activeInputSideIsTarget: activeInputSide == .target
                     )
                     recordUndoSnapshot(previousSnapshot)
-                    preferences.decimalPrecision = decimalPrecision
+                    preferences.decimalPrecision = UnitConverterPreferences.sanitizedDecimalPrecision(decimalPrecision)
                     persistPreferencesIfNeeded()
                     recomputeActiveConversion()
                 }
@@ -253,7 +331,7 @@ final class UnitConverterViewModel {
             )
             recordUndoSnapshot(previousSnapshot)
 
-            preferences.decimalPrecision = decimalPrecision
+            preferences.decimalPrecision = UnitConverterPreferences.sanitizedDecimalPrecision(decimalPrecision)
             persistPreferencesIfNeeded()
             recomputeActiveConversion()
         }
@@ -261,14 +339,14 @@ final class UnitConverterViewModel {
 
     var typographyBasePx: Double = 16.0 {
         didSet {
-            let clamped: Double = typographyBasePx.isFinite ? max(1.0, typographyBasePx) : 16.0
+            let clamped = UnitConverterPreferences.sanitizedTypographyBasePx(typographyBasePx)
             if typographyBasePx != clamped {
                 let originalOldValue = oldValue
                 performBatchUpdate {
                     typographyBasePx = clamped
                 }
                 if !isApplyingBatchState, typographyBasePx != originalOldValue {
-                    let safeOldValue: Double = originalOldValue.isFinite ? max(1.0, originalOldValue) : 16.0
+                    let safeOldValue = UnitConverterPreferences.sanitizedTypographyBasePx(originalOldValue)
                     let previousSnapshot = UnitConverterSnapshot(
                         category: selectedCategory,
                         digitalStorageMode: digitalStorageMode,
@@ -330,6 +408,18 @@ final class UnitConverterViewModel {
     private var exactTargetValue: Double? = nil
 
     @ObservationIgnored
+    var didFailToLoadHistory: Bool = false
+
+    @ObservationIgnored
+    var didFailToLoadFavorites: Bool = false
+
+    @ObservationIgnored
+    var didFailToLoadPreferences: Bool = false
+
+    @ObservationIgnored
+    let instanceOriginID = UUID()
+
+    @ObservationIgnored
     var isApplyingBatchState: Bool = false
 
     @ObservationIgnored
@@ -341,8 +431,23 @@ final class UnitConverterViewModel {
     @ObservationIgnored
     nonisolated(unsafe) private var preferencesChangeObserver: NSObjectProtocol?
 
+    @ObservationIgnored
     private var isUpdatingSource: Bool = false
+
+    @ObservationIgnored
     private var isUpdatingTarget: Bool = false
+
+    @ObservationIgnored
+    private var cachedSmartQueryKey: SmartQueryCacheKey?
+
+    @ObservationIgnored
+    private var cachedSmartQueryValue: UnitQueryMatch?
+
+    @ObservationIgnored
+    private var cachedSearchKey: SearchCacheKey?
+
+    @ObservationIgnored
+    private var cachedSearchValue: [UnitSearchResult] = []
 
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
@@ -352,13 +457,15 @@ final class UnitConverterViewModel {
     }
 
     var fromUnit: NamedDimension {
-        guard fromUnitIndex >= 0, fromUnitIndex < currentUnits.count else { return currentUnits[0] }
-        return currentUnits[fromUnitIndex]
+        let units = currentUnits
+        guard fromUnitIndex >= 0, fromUnitIndex < units.count else { return units[0] }
+        return units[fromUnitIndex]
     }
 
     var toUnit: NamedDimension {
-        guard toUnitIndex >= 0, toUnitIndex < currentUnits.count else { return currentUnits[min(1, currentUnits.count - 1)] }
-        return currentUnits[toUnitIndex]
+        let units = currentUnits
+        guard toUnitIndex >= 0, toUnitIndex < units.count else { return units[min(1, units.count - 1)] }
+        return units[toUnitIndex]
     }
 
     private var effectiveSourceValue: Double? {
@@ -397,19 +504,40 @@ final class UnitConverterViewModel {
     }
 
     var smartQueryMatch: UnitQueryMatch? {
-        UnitQueryParser.shared.parse(
-            smartQueryText,
-            preferredStorageMode: digitalStorageMode,
+        let key = SmartQueryCacheKey(
+            query: smartQueryText,
+            storageMode: digitalStorageMode,
             typographyBasePx: typographyBasePx
         )
+        if cachedSmartQueryKey == key {
+            return cachedSmartQueryValue
+        }
+        let parsed = UnitQueryParser.shared.parse(
+            key.query,
+            preferredStorageMode: key.storageMode,
+            typographyBasePx: key.typographyBasePx
+        )
+        cachedSmartQueryKey = key
+        cachedSmartQueryValue = parsed
+        return parsed
     }
 
     var crossCategorySearchResults: [UnitSearchResult] {
-        UnitQueryParser.shared.searchUnits(
-            matching: smartQueryText,
-            preferredStorageMode: digitalStorageMode,
+        let key = SearchCacheKey(
+            query: smartQueryText,
+            storageMode: digitalStorageMode
+        )
+        if cachedSearchKey == key {
+            return cachedSearchValue
+        }
+        let results = UnitQueryParser.shared.searchUnits(
+            matching: key.query,
+            preferredStorageMode: key.storageMode,
             limit: 12
         )
+        cachedSearchKey = key
+        cachedSearchValue = results
+        return results
     }
 
     init(storage: HistoryStorageService = .shared, persistsChanges: Bool = false) {
@@ -443,12 +571,17 @@ final class UnitConverterViewModel {
 
     private func observeExternalStorageChanges() {
         let expectedStorePath = storage.baseDirectoryURL.path
+        let expectedOriginID = instanceOriginID
         historyChangeObserver = NotificationCenter.default.addObserver(
             forName: HistoryStorageService.historyDidChangeNotification,
             object: nil,
             queue: .main
         ) { [weak self] notification in
             guard notification.userInfo?[HistoryStorageService.storePathUserInfoKey] as? String == expectedStorePath else {
+                return
+            }
+            if let originID = notification.userInfo?[HistoryStorageService.originIDUserInfoKey] as? UUID,
+               originID == expectedOriginID {
                 return
             }
             MainActor.assumeIsolated {
@@ -464,6 +597,10 @@ final class UnitConverterViewModel {
             guard notification.userInfo?[HistoryStorageService.storePathUserInfoKey] as? String == expectedStorePath else {
                 return
             }
+            if let originID = notification.userInfo?[HistoryStorageService.originIDUserInfoKey] as? UUID,
+               originID == expectedOriginID {
+                return
+            }
             MainActor.assumeIsolated {
                 self?.reloadFavoritesFromStorage()
             }
@@ -477,6 +614,10 @@ final class UnitConverterViewModel {
             guard notification.userInfo?[HistoryStorageService.storePathUserInfoKey] as? String == expectedStorePath else {
                 return
             }
+            if let originID = notification.userInfo?[HistoryStorageService.originIDUserInfoKey] as? UUID,
+               originID == expectedOriginID {
+                return
+            }
             MainActor.assumeIsolated {
                 self?.reloadPreferencesFromStorage()
             }
@@ -484,7 +625,14 @@ final class UnitConverterViewModel {
     }
 
     func reloadHistoryFromStorage() {
-        let diskHistory = storage.loadHistory()
+        let diskHistory: [ConversionRecord]
+        do {
+            diskHistory = try storage.loadHistoryThrowing()
+            didFailToLoadHistory = false
+        } catch {
+            didFailToLoadHistory = true
+            return
+        }
         if history != diskHistory {
             history = diskHistory
         }
@@ -499,18 +647,30 @@ final class UnitConverterViewModel {
     }
 
     func reloadFavoritesFromStorage() {
-        let diskFavorites = storage.loadFavorites()
+        let diskFavorites: [PinnedConversionPair]
+        do {
+            diskFavorites = try storage.loadFavoritesThrowing()
+            didFailToLoadFavorites = false
+        } catch {
+            didFailToLoadFavorites = true
+            return
+        }
         if pinnedPairs != diskFavorites {
             pinnedPairs = diskFavorites
         }
     }
 
     func reloadPreferencesFromStorage() {
-        let diskPreferences = storage.loadPreferences()
-        let nextPrecision = max(0, diskPreferences.decimalPrecision)
-        let nextBasePx = diskPreferences.typographyBasePx.isFinite
-            ? max(1.0, diskPreferences.typographyBasePx)
-            : 16.0
+        let diskPreferences: UnitConverterPreferences
+        do {
+            diskPreferences = try storage.loadPreferencesThrowing()
+            didFailToLoadPreferences = false
+        } catch {
+            didFailToLoadPreferences = true
+            return
+        }
+        let nextPrecision = UnitConverterPreferences.sanitizedDecimalPrecision(diskPreferences.decimalPrecision)
+        let nextBasePx = UnitConverterPreferences.sanitizedTypographyBasePx(diskPreferences.typographyBasePx)
         let nextStorageMode = DigitalStorageMode(rawValue: diskPreferences.digitalStorageModeRawValue) ?? digitalStorageMode
 
         let precisionChanged = decimalPrecision != nextPrecision
@@ -562,11 +722,84 @@ final class UnitConverterViewModel {
         body()
     }
 
+    func ensureHistoryStoreReadyForWrite() -> Bool {
+        guard persistsChanges else { return true }
+        guard didFailToLoadHistory else { return true }
+        do {
+            history = try storage.loadHistoryThrowing()
+            didFailToLoadHistory = false
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func ensureFavoritesStoreReadyForWrite() -> Bool {
+        guard persistsChanges else { return true }
+        guard didFailToLoadFavorites else { return true }
+        do {
+            pinnedPairs = try storage.loadFavoritesThrowing()
+            didFailToLoadFavorites = false
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func ensurePreferencesStoreReadyForWrite() -> Bool {
+        guard persistsChanges else { return true }
+        guard didFailToLoadPreferences else { return true }
+        do {
+            let recovered = try storage.loadPreferencesThrowing()
+            var merged = recovered
+            if preferences.lastSelectedCategoryRawValue != nil {
+                merged.lastSelectedCategoryRawValue = preferences.lastSelectedCategoryRawValue
+            }
+            if preferences.digitalStorageModeRawValue != UnitConverterPreferences.default.digitalStorageModeRawValue {
+                merged.digitalStorageModeRawValue = preferences.digitalStorageModeRawValue
+            }
+            if preferences.decimalPrecision != UnitConverterPreferences.default.decimalPrecision {
+                merged.decimalPrecision = UnitConverterPreferences.sanitizedDecimalPrecision(preferences.decimalPrecision)
+            }
+            if preferences.typographyBasePx != UnitConverterPreferences.default.typographyBasePx {
+                merged.typographyBasePx = UnitConverterPreferences.sanitizedTypographyBasePx(preferences.typographyBasePx)
+            }
+            for (categoryKey, unitPreference) in preferences.categoryUnits {
+                merged.categoryUnits[categoryKey] = unitPreference
+            }
+            preferences = merged
+            didFailToLoadPreferences = false
+            return true
+        } catch {
+            return false
+        }
+    }
+
     private func loadPersistedState() {
         performBatchUpdate {
-            history = storage.loadHistory()
-            pinnedPairs = storage.loadFavorites()
-            preferences = storage.loadPreferences()
+            do {
+                history = try storage.loadHistoryThrowing()
+                didFailToLoadHistory = false
+            } catch {
+                history = []
+                didFailToLoadHistory = true
+            }
+
+            do {
+                pinnedPairs = try storage.loadFavoritesThrowing()
+                didFailToLoadFavorites = false
+            } catch {
+                pinnedPairs = []
+                didFailToLoadFavorites = true
+            }
+
+            do {
+                preferences = try storage.loadPreferencesThrowing()
+                didFailToLoadPreferences = false
+            } catch {
+                preferences = .default
+                didFailToLoadPreferences = true
+            }
 
             if let rawCategory = preferences.lastSelectedCategoryRawValue,
                let category = ConversionCategory(rawValue: rawCategory) {
@@ -581,11 +814,11 @@ final class UnitConverterViewModel {
                 digitalStorageMode = .siDecimal
             }
 
-            decimalPrecision = max(0, preferences.decimalPrecision)
+            let sanitizedPrecision = UnitConverterPreferences.sanitizedDecimalPrecision(preferences.decimalPrecision)
+            decimalPrecision = sanitizedPrecision
+            preferences.decimalPrecision = sanitizedPrecision
 
-            let clampedBasePx = preferences.typographyBasePx.isFinite
-                ? max(1.0, preferences.typographyBasePx)
-                : 16.0
+            let clampedBasePx = UnitConverterPreferences.sanitizedTypographyBasePx(preferences.typographyBasePx)
             typographyBasePx = clampedBasePx
             preferences.typographyBasePx = clampedBasePx
 
@@ -646,8 +879,8 @@ final class UnitConverterViewModel {
     func syncPreferencesFromCurrentState() {
         preferences.lastSelectedCategoryRawValue = selectedCategory.rawValue
         preferences.digitalStorageModeRawValue = digitalStorageMode.rawValue
-        preferences.decimalPrecision = decimalPrecision
-        preferences.typographyBasePx = typographyBasePx
+        preferences.decimalPrecision = UnitConverterPreferences.sanitizedDecimalPrecision(decimalPrecision)
+        preferences.typographyBasePx = UnitConverterPreferences.sanitizedTypographyBasePx(typographyBasePx)
         preferences.categoryUnits[selectedCategory.rawValue] = CategoryUnitPreference(
             fromUnitID: fromUnit.id,
             toUnitID: toUnit.id,
@@ -658,7 +891,8 @@ final class UnitConverterViewModel {
 
     func persistPreferencesIfNeeded() {
         guard persistsChanges else { return }
-        storage.savePreferences(preferences)
+        guard ensurePreferencesStoreReadyForWrite() else { return }
+        try? storage.savePreferencesThrowing(preferences, originID: instanceOriginID)
     }
 
     // MARK: - Unit Swapping, Compare Actions & Undo / Redo
@@ -839,10 +1073,8 @@ final class UnitConverterViewModel {
             fromValueString = snapshot.fromValueString
             toValueString = snapshot.toValueString
             activeInputSide = snapshot.activeInputSideIsTarget ? .target : .source
-            decimalPrecision = max(0, snapshot.decimalPrecision)
-            typographyBasePx = snapshot.typographyBasePx.isFinite
-                ? max(1.0, snapshot.typographyBasePx)
-                : 16.0
+            decimalPrecision = Self.clampedInMemoryDecimalPrecision(snapshot.decimalPrecision)
+            typographyBasePx = UnitConverterPreferences.sanitizedTypographyBasePx(snapshot.typographyBasePx)
         }
 
         recomputeActiveConversion()
@@ -852,23 +1084,22 @@ final class UnitConverterViewModel {
     // MARK: - Conversion Core
 
     func resetUnits() {
+        let preChangeSnapshot = currentSnapshot()
         performBatchUpdate {
             fromUnitIndex = 0
             toUnitIndex = currentUnits.count > 1 ? 1 : 0
             fromValueString = "1"
+            resetActiveInputSideToSource()
+        }
+        if currentSnapshot() != preChangeSnapshot {
+            recordUndoSnapshot(preChangeSnapshot)
         }
         convertFromSource()
+        recordCurrentCategoryUnitPreference()
     }
 
     private func parsedFeetInchesValue(from text: String) -> Double? {
-        let normalized = text
-            .replacingOccurrences(of: "\u{2019}", with: "'")
-            .replacingOccurrences(of: "\u{2018}", with: "'")
-            .replacingOccurrences(of: "\u{2032}", with: "'")
-            .replacingOccurrences(of: "\u{201D}", with: "\"")
-            .replacingOccurrences(of: "\u{201C}", with: "\"")
-            .replacingOccurrences(of: "\u{2033}", with: "\"")
-        return UnitExpressionParser.parseFeetAndInches(normalized)
+        UnitExpressionParser.parseFeetAndInches(text)
     }
 
     private func formatEditableNumericValue(_ rawValue: Double) -> String {
@@ -893,15 +1124,7 @@ final class UnitConverterViewModel {
             return "\(mantissa)e\(exponent)"
         }
 
-        let formatter = NumberFormatter()
-        formatter.locale = Self.posixLocale
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = false
-        formatter.decimalSeparator = "."
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 8
-
-        let formatted = formatter.string(from: NSNumber(value: value)) ?? String(value)
+        let formatted = Self.editableNumberFormatter.string(from: NSNumber(value: value)) ?? String(value)
         if formatted.hasSuffix(".0") {
             return String(formatted.dropLast(2))
         }
@@ -930,7 +1153,7 @@ final class UnitConverterViewModel {
 
     func convertFromSource() {
         activeInputSide = .source
-        guard let value = sanitizeValue(fromValueString, for: fromUnit) else {
+        guard let value = sanitizeValue(fromValueString, for: fromUnit), value.isFinite else {
             exactSourceValue = nil
             exactTargetValue = nil
             isUpdatingTarget = true; toValueString = ""; isUpdatingTarget = false
@@ -944,6 +1167,12 @@ final class UnitConverterViewModel {
             to: toUnit,
             typographyBasePx: typographyBasePx
         )
+        guard result.isFinite else {
+            exactTargetValue = nil
+            isUpdatingTarget = true; toValueString = ""; isUpdatingTarget = false
+            updateAllConversions()
+            return
+        }
         exactTargetValue = result
         isUpdatingTarget = true; toValueString = formatValue(result); isUpdatingTarget = false
         updateAllConversions()
@@ -951,7 +1180,7 @@ final class UnitConverterViewModel {
 
     func convertFromTarget() {
         activeInputSide = .target
-        guard let targetVal = sanitizeValue(toValueString, for: toUnit) else {
+        guard let targetVal = sanitizeValue(toValueString, for: toUnit), targetVal.isFinite else {
             exactSourceValue = nil
             exactTargetValue = nil
             isUpdatingSource = true; fromValueString = ""; isUpdatingSource = false
@@ -964,6 +1193,13 @@ final class UnitConverterViewModel {
             to: fromUnit,
             typographyBasePx: typographyBasePx
         )
+        guard sourceVal.isFinite else {
+            exactSourceValue = nil
+            exactTargetValue = nil
+            isUpdatingSource = true; fromValueString = ""; isUpdatingSource = false
+            allConversions = []
+            return
+        }
         exactTargetValue = targetVal
         exactSourceValue = sourceVal
         isUpdatingSource = true; fromValueString = formatValue(sourceVal); isUpdatingSource = false
@@ -971,18 +1207,22 @@ final class UnitConverterViewModel {
     }
 
     func updateAllConversions() {
-        guard let value = effectiveSourceValue else {
+        guard let value = effectiveSourceValue, value.isFinite else {
             allConversions = []
             return
         }
-        allConversions = currentUnits.map { namedUnit in
+        let sourceUnit = fromUnit
+        allConversions = currentUnits.compactMap { namedUnit in
             let result = UnitConversionService.shared.convert(
                 value: value,
-                from: fromUnit,
+                from: sourceUnit,
                 to: namedUnit,
                 typographyBasePx: typographyBasePx
             )
-            return ConvertedValue(unitID: namedUnit.id, name: namedUnit.name, value: formatValue(result))
+            guard result.isFinite else { return nil }
+            let formatted = formatValue(result)
+            guard !formatted.isEmpty else { return nil }
+            return ConvertedValue(unitID: namedUnit.id, name: namedUnit.name, value: formatted)
         }
     }
 
@@ -1134,8 +1374,8 @@ final class UnitConverterViewModel {
     // MARK: - History Record & Selection Helpers
 
     func makeRecord() -> ConversionRecord? {
-        let trimmedFrom = fromValueString.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedTo = toValueString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedFrom = Self.sanitizeRecordValue(fromValueString)
+        let trimmedTo = Self.sanitizeRecordValue(toValueString)
         guard !trimmedFrom.isEmpty, !trimmedTo.isEmpty else { return nil }
         if activeInputSide == .target {
             guard let exactTarget = sanitizeValue(trimmedTo, for: toUnit),
@@ -1243,7 +1483,7 @@ final class UnitConverterViewModel {
     }
 }
 
-struct ConvertedValue: Identifiable, Sendable {
+struct ConvertedValue: Identifiable, Equatable, Hashable, Sendable {
     var id: String { unitID ?? name }
     let unitID: String?
     let name: String
