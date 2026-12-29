@@ -220,3 +220,181 @@ struct TouchErgonomicsTests {
         #expect(firstRead == secondRead)
     }
 }
+
+@Suite("Developer Tools Touch Ergonomics")
+struct DevToolsTouchErgonomicsTests {
+
+    @Test("DevSplitDividerLayout resets to 50/50 and clamps against pane minimums")
+    func splitDividerResetAndClamping() {
+        #expect(DevSplitDividerLayout.defaultRatio == 0.5)
+        #expect(DevSplitDividerLayout.resetRatio() == 0.5)
+
+        // Interior proposal passes through unchanged
+        let interior = DevSplitDividerLayout.clampedRatio(
+            proposed: 0.42,
+            availableSize: 1000,
+            leadingMin: 260,
+            trailingMin: 280
+        )
+        #expect(abs(interior - 0.42) < 0.0001)
+
+        // Extreme low / high proposals clamp to leadingMin / trailingMin bounds
+        let clampedLow = DevSplitDividerLayout.clampedRatio(
+            proposed: 0.05,
+            availableSize: 1000,
+            leadingMin: 260,
+            trailingMin: 280
+        )
+        #expect(abs(clampedLow - 0.26) < 0.0001)
+
+        let clampedHigh = DevSplitDividerLayout.clampedRatio(
+            proposed: 0.95,
+            availableSize: 1000,
+            leadingMin: 260,
+            trailingMin: 280
+        )
+        #expect(abs(clampedHigh - 0.72) < 0.0001)
+
+        // Narrow container falls back proportionally without exceeding [0.1, 0.9]
+        let narrowRatio = DevSplitDividerLayout.clampedRatio(
+            proposed: 0.15,
+            availableSize: 400,
+            leadingMin: 300,
+            trailingMin: 200
+        )
+        #expect(abs(narrowRatio - 0.6) < 0.0001)
+
+        // Degenerate / non-finite inputs fall back safely to 0.5
+        #expect(
+            DevSplitDividerLayout.clampedRatio(
+                proposed: 0.3,
+                availableSize: 0,
+                leadingMin: 260,
+                trailingMin: 260
+            ) == 0.5
+        )
+        #expect(
+            DevSplitDividerLayout.clampedRatio(
+                proposed: .nan,
+                availableSize: 1000,
+                leadingMin: 260,
+                trailingMin: 260
+            ) == 0.5
+        )
+        #expect(
+            DevSplitDividerLayout.clampedRatio(
+                proposed: 0.5,
+                availableSize: .infinity,
+                leadingMin: 260,
+                trailingMin: 260
+            ) == 0.5
+        )
+    }
+
+    @Test("DevSplitDividerLayout computes non-negative pane sizes across standard and narrow containers")
+    func splitDividerPaneSizes() {
+        let even = DevSplitDividerLayout.paneSizes(
+            ratio: DevSplitDividerLayout.resetRatio(),
+            totalSize: 1012,
+            dividerVisualSpace: 12,
+            leadingMin: 260,
+            trailingMin: 260
+        )
+        #expect(even.leading == 500)
+        #expect(even.trailing == 500)
+
+        let clamped = DevSplitDividerLayout.paneSizes(
+            ratio: 0.95,
+            totalSize: 1012,
+            dividerVisualSpace: 12,
+            leadingMin: 260,
+            trailingMin: 280
+        )
+        #expect(clamped.leading == 720)
+        #expect(clamped.trailing == 280)
+        #expect(clamped.leading + clamped.trailing == 1000)
+
+        // Narrow container where totalSize < leadingMin + trailingMin + dividerVisualSpace
+        let narrow = DevSplitDividerLayout.paneSizes(
+            ratio: 0.2,
+            totalSize: 212,
+            dividerVisualSpace: 12,
+            leadingMin: 300,
+            trailingMin: 300
+        )
+        #expect(narrow.leading >= 0)
+        #expect(narrow.trailing >= 0)
+        #expect(narrow.leading + narrow.trailing == 200)
+
+        // Zero and negative containers never produce negative pane dimensions
+        let zero = DevSplitDividerLayout.paneSizes(
+            ratio: 0.5,
+            totalSize: 0,
+            dividerVisualSpace: 12,
+            leadingMin: 260,
+            trailingMin: 260
+        )
+        #expect(zero.leading == 0)
+        #expect(zero.trailing == 0)
+
+        let negative = DevSplitDividerLayout.paneSizes(
+            ratio: 0.5,
+            totalSize: -50,
+            dividerVisualSpace: 12,
+            leadingMin: 260,
+            trailingMin: 260
+        )
+        #expect(negative.leading == 0)
+        #expect(negative.trailing == 0)
+    }
+
+    @Test("DevHistoryMarqueeIntent protects vertical scrolling and disables marquee in Touch Comfort Mode")
+    func historyMarqueeIntentClassification() {
+        #expect(DevHistoryMarqueeIntent.minimumDistance == 12)
+        #expect(DevHistoryMarqueeIntent.horizontalRatioThreshold == 0.55)
+
+        // Sub-threshold movement remains pending in desktop mode
+        #expect(
+            DevHistoryMarqueeIntent.classify(dx: 6, dy: 4, touchComfortEnabled: false) == .pending
+        )
+        #expect(
+            DevHistoryMarqueeIntent.classify(dx: 0, dy: 11.9, touchComfortEnabled: false) == .pending
+        )
+        #expect(
+            DevHistoryMarqueeIntent.classify(dx: .nan, dy: 20, touchComfortEnabled: false) == .pending
+        )
+
+        // Predominantly vertical drags latch to scroll rather than starting marquee selection
+        #expect(
+            DevHistoryMarqueeIntent.classify(dx: 4, dy: 24, touchComfortEnabled: false) == .latchVerticalScroll
+        )
+        #expect(
+            DevHistoryMarqueeIntent.classify(dx: 0, dy: -30, touchComfortEnabled: false) == .latchVerticalScroll
+        )
+
+        // Horizontal and clear diagonal drags activate desktop marquee selection
+        #expect(
+            DevHistoryMarqueeIntent.classify(dx: 16, dy: 10, touchComfortEnabled: false) == .activateMarquee
+        )
+        #expect(
+            DevHistoryMarqueeIntent.classify(dx: -20, dy: 0, touchComfortEnabled: false) == .activateMarquee
+        )
+        #expect(
+            DevHistoryMarqueeIntent.classify(dx: 12, dy: 20, touchComfortEnabled: false) == .activateMarquee
+        )
+
+        // Touch Comfort Mode ALWAYS latches to vertical scroll regardless of drag direction or distance
+        #expect(
+            DevHistoryMarqueeIntent.classify(dx: 0, dy: 0, touchComfortEnabled: true) == .latchVerticalScroll
+        )
+        #expect(
+            DevHistoryMarqueeIntent.classify(dx: 24, dy: 0, touchComfortEnabled: true) == .latchVerticalScroll
+        )
+        #expect(
+            DevHistoryMarqueeIntent.classify(dx: 16, dy: 10, touchComfortEnabled: true) == .latchVerticalScroll
+        )
+        #expect(
+            DevHistoryMarqueeIntent.classify(dx: 4, dy: 24, touchComfortEnabled: true) == .latchVerticalScroll
+        )
+    }
+}
