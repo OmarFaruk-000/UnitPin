@@ -35,6 +35,87 @@ enum PendingWindowNavigationStore {
     }
 }
 
+extension QRType {
+    /// Ordered QR template items shown under `QR Code Studio` in the sidebar.
+    /// Adding future templates to `QRType` automatically surfaces them in the sidebar navigation.
+    static var sidebarTemplates: [QRType] {
+        Self.allCases
+    }
+}
+
+/// Tracks live `ContentView` hosting `NSWindow` instances weakly so menu commands
+/// and menu bar navigation reliably target a real main workspace window (never
+/// About PocketKit or floating panels) and resolve attached sheets/popovers back
+/// to their owning main window.
+@MainActor
+enum MainWindowRegistry {
+    private final class WeakWindowBox {
+        weak var window: NSWindow?
+
+        init(_ window: NSWindow) {
+            self.window = window
+        }
+    }
+
+    private static var registeredWindows: [ObjectIdentifier: WeakWindowBox] = [:]
+
+    static func register(_ window: NSWindow) {
+        pruneDeallocatedWindows()
+        registeredWindows[ObjectIdentifier(window)] = WeakWindowBox(window)
+    }
+
+    static func unregister(_ window: NSWindow) {
+        registeredWindows.removeValue(forKey: ObjectIdentifier(window))
+        pruneDeallocatedWindows()
+    }
+
+    static func contains(_ window: NSWindow) -> Bool {
+        pruneDeallocatedWindows()
+        return registeredWindows[ObjectIdentifier(window)]?.window === window
+    }
+
+    static func frontmostMainWindow() -> NSWindow? {
+        pruneDeallocatedWindows()
+        let isEligible: (NSWindow) -> Bool = { window in
+            registeredWindows[ObjectIdentifier(window)]?.window === window
+                && !(window is NSPanel)
+                && window.canBecomeMain
+                && (window.isVisible || window.isMiniaturized)
+        }
+
+        if let app = NSApp {
+            if let match = app.orderedWindows.first(where: isEligible) {
+                return match
+            }
+            if let match = app.windows.first(where: isEligible) {
+                return match
+            }
+        }
+        return nil
+    }
+
+    static func resolveOwningMainWindow(for window: NSWindow?) -> NSWindow? {
+        var current = window
+        var visited = Set<ObjectIdentifier>()
+
+        while let candidate = current {
+            let id = ObjectIdentifier(candidate)
+            guard visited.insert(id).inserted else { break }
+
+            if contains(candidate) {
+                return candidate
+            }
+            current = candidate.sheetParent ?? candidate.parent
+        }
+
+        return frontmostMainWindow()
+    }
+
+    private static func pruneDeallocatedWindows() {
+        registeredWindows = registeredWindows.filter { $0.value.window != nil }
+    }
+}
+
 @MainActor
 private final class WeakHostingWindowRef {
     weak var window: NSWindow?
@@ -51,15 +132,20 @@ private struct HostingWindowReader: NSViewRepresentable {
 
     func updateNSView(_ nsView: HostingWindowReaderNSView, context: Context) {
         nsView.windowRef = windowRef
-        if let window = nsView.window {
-            windowRef.window = window
-        }
+        nsView.syncWindowRegistration()
+    }
+
+    static func dismantleNSView(_ nsView: HostingWindowReaderNSView, coordinator: ()) {
+        nsView.unregisterWindow()
+        nsView.windowRef?.window = nil
+        nsView.windowRef = nil
     }
 }
 
 @MainActor
 private final class HostingWindowReaderNSView: NSView {
     weak var windowRef: WeakHostingWindowRef?
+    private weak var registeredWindow: NSWindow?
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         nil
@@ -67,7 +153,26 @@ private final class HostingWindowReaderNSView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        syncWindowRegistration()
+    }
+
+    func syncWindowRegistration() {
+        if let previous = registeredWindow, previous !== window {
+            MainWindowRegistry.unregister(previous)
+            registeredWindow = nil
+        }
         windowRef?.window = window
+        if let window {
+            MainWindowRegistry.register(window)
+            registeredWindow = window
+        }
+    }
+
+    func unregisterWindow() {
+        if let previous = registeredWindow {
+            MainWindowRegistry.unregister(previous)
+            registeredWindow = nil
+        }
     }
 }
 
@@ -104,10 +209,23 @@ struct ContentView: View {
     @State private var isJSONModesExpanded: Bool = false
     @State private var isFoldersExpanded: Bool = true
 
+    @MainActor private static var didRunLegacyDisclosureCleanup = false
+
+    private static let categoriesByGroup: [ConversionCategoryGroup: [ConversionCategory]] = Dictionary(
+        grouping: ConversionCategory.allCases,
+        by: \.group
+    )
+
+    private static func truncatedAlertFolderName(_ name: String, maxLength: Int = 60) -> String {
+        guard name.count > maxLength else { return name }
+        return String(name.prefix(maxLength)) + "…"
+    }
+
     // Saved Folders modal/alert state
     @State private var folderPendingRename: QRFolder?
     @State private var folderRenameConflict: SidebarFolderRenameConflict?
     @State private var folderPendingDeletion: QRFolder?
+    @State private var folderMutationErrorMessage: String?
 
     private var selectedTool: ToolSection? {
         selectedDestination.toolSection
@@ -120,14 +238,20 @@ struct ContentView: View {
             DetailContainer()
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         }
-        .frame(minWidth: 1040, minHeight: 730)
+        .frame(
+            minWidth: PocketKitNavigation.mainWindowMinSize.width,
+            minHeight: PocketKitNavigation.mainWindowMinSize.height
+        )
         .background(HostingWindowReader(windowRef: hostingWindowRef))
         .dismissTextFocusOnOutsideClick()
         .onAppear {
-            // One-time cleanup of legacy persisted disclosure defaults from
+            // One-time per-launch cleanup of legacy persisted disclosure defaults from
             // earlier @AppStorage versions (no-op if keys are absent).
-            for key in ["sidebar.devToolsExpanded", "sidebar.jsonExpanded", "sidebar.base64Expanded", "sidebar.urlExpanded"] {
-                UserDefaults.standard.removeObject(forKey: key)
+            if !Self.didRunLegacyDisclosureCleanup {
+                Self.didRunLegacyDisclosureCleanup = true
+                for key in ["sidebar.devToolsExpanded", "sidebar.jsonExpanded", "sidebar.base64Expanded", "sidebar.urlExpanded"] {
+                    UserDefaults.standard.removeObject(forKey: key)
+                }
             }
             if let pending = PendingWindowNavigationStore.consume() {
                 selectedDestination = .tool(pending.tool)
@@ -136,10 +260,8 @@ struct ContentView: View {
                 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("NavigateToTool"))) { notification in
-            let frontmostMain = NSApp.orderedWindows.first { window in
-                !(window is NSPanel) && window.canBecomeMain && window.isVisible
-            }
+        .onReceive(NotificationCenter.default.publisher(for: PocketKitNavigation.navigateToToolNotification)) { notification in
+            let frontmostMain = MainWindowRegistry.frontmostMainWindow()
             guard Self.shouldHandleToolNavigation(
                 notificationObject: notification.object,
                 hostingWindow: hostingWindowRef.window,
@@ -147,10 +269,10 @@ struct ContentView: View {
             ) else {
                 return
             }
-            if let tool = notification.userInfo?["tool"] as? ToolSection {
+            if let tool = notification.userInfo?[PocketKitNavigation.toolUserInfoKey] as? ToolSection {
                 commandTarget = tool
             }
-            if let raw = notification.userInfo?["developerTool"] as? String,
+            if let raw = notification.userInfo?[PocketKitNavigation.developerToolUserInfoKey] as? String,
                let devTool = DeveloperTool(rawValue: raw) {
                 devToolsViewModel.selectTool(devTool)
             }
@@ -159,6 +281,26 @@ struct ContentView: View {
             if let newValue {
                 selectedDestination = .tool(newValue)
                 commandTarget = nil
+            }
+        }
+        .onChange(of: qrViewModel.folders) { _, folders in
+            let validFolderIDs = Set(folders.map(\.id))
+            if case .folder(let activeID) = selectedDestination,
+               !validFolderIDs.contains(activeID) {
+                selectedDestination = .tool(.qrCode)
+            }
+            if let pendingRename = folderPendingRename,
+               !validFolderIDs.contains(pendingRename.id) {
+                folderPendingRename = nil
+            }
+            if let pendingDeletion = folderPendingDeletion,
+               !validFolderIDs.contains(pendingDeletion.id) {
+                folderPendingDeletion = nil
+            }
+            if let conflict = folderRenameConflict,
+               !validFolderIDs.contains(conflict.sourceFolder.id)
+                   || !validFolderIDs.contains(conflict.conflictFolder.id) {
+                folderRenameConflict = nil
             }
         }
         .onChange(of: folderPendingRename) { _, pending in
@@ -184,13 +326,14 @@ struct ContentView: View {
                         conflictFolder: conflict,
                         proposedName: trimmed
                     )
-                } else {
-                    qrViewModel.renameFolder(id: folder.id, newName: trimmed)
+                } else if qrViewModel.renameFolder(id: folder.id, newName: trimmed) {
                     folderPendingRename = nil
+                } else {
+                    folderMutationErrorMessage = "Couldn't rename folder. Please check disk permissions and try again."
                 }
             }
             .alert(
-                folderRenameConflict.map { "A folder named \"\($0.conflictFolder.name)\" already exists." } ?? "",
+                folderRenameConflict.map { "A folder named \"\(Self.truncatedAlertFolderName($0.conflictFolder.name))\" already exists." } ?? "",
                 isPresented: Binding(
                     get: { folderRenameConflict != nil },
                     set: { isPresented in
@@ -205,24 +348,47 @@ struct ContentView: View {
                     folderRenameConflict = nil
                 }
                 Button("Replace", role: .destructive) {
-                    for item in conflict.conflictFolder.items {
-                        QRFolderGalleryView.removeCachedThumbnail(for: item)
-                    }
-                    if selectedDestination == .folder(conflict.conflictFolder.id) {
-                        selectedDestination = .folder(conflict.sourceFolder.id)
-                    }
-                    qrViewModel.renameFolderReplacingDuplicate(
+                    let didReplace = qrViewModel.renameFolderReplacingDuplicate(
                         id: conflict.sourceFolder.id,
                         newName: conflict.proposedName,
                         replacingFolderID: conflict.conflictFolder.id
                     )
-                    folderRenameConflict = nil
-                    folderPendingRename = nil
+                    if didReplace {
+                        for item in conflict.conflictFolder.items {
+                            QRFolderGalleryView.removeCachedThumbnail(for: item)
+                        }
+                        if selectedDestination == .folder(conflict.conflictFolder.id) {
+                            selectedDestination = .folder(conflict.sourceFolder.id)
+                        }
+                        folderRenameConflict = nil
+                        folderPendingRename = nil
+                    } else {
+                        folderRenameConflict = nil
+                        folderMutationErrorMessage = "Couldn't replace folder. Please check disk permissions and try again."
+                    }
                 }
             } message: { conflict in
                 let count = conflict.conflictFolder.items.count
                 let itemText = count == 1 ? "1 saved item" : "\(count) saved items"
-                Text("Folder names must be unique. Replace the existing \"\(conflict.conflictFolder.name)\" folder (permanently deleting its \(itemText)), or cancel to choose a different name?")
+                let displayName = Self.truncatedAlertFolderName(conflict.conflictFolder.name)
+                Text("Folder names must be unique. Replace the existing \"\(displayName)\" folder (permanently deleting its \(itemText)), or cancel to choose a different name?")
+            }
+            .alert(
+                "Folder Action Failed",
+                isPresented: Binding(
+                    get: { folderRenameConflict == nil && folderMutationErrorMessage != nil },
+                    set: { isPresented in
+                        if !isPresented {
+                            folderMutationErrorMessage = nil
+                        }
+                    }
+                )
+            ) {
+                Button("OK", role: .cancel) {
+                    folderMutationErrorMessage = nil
+                }
+            } message: {
+                Text(folderMutationErrorMessage ?? "")
             }
         }
         .alert(
@@ -246,7 +412,25 @@ struct ContentView: View {
             }
         } message: { folder in
             let itemLabel = folder.items.count == 1 ? "1 saved QR code" : "\(folder.items.count) saved QR codes"
-            Text("\"\(folder.name)\" contains \(itemLabel). Deleting it will permanently remove all saved items inside this folder.")
+            let displayName = Self.truncatedAlertFolderName(folder.name)
+            Text("\"\(displayName)\" contains \(itemLabel). Deleting it will permanently remove all saved items inside this folder.")
+        }
+        .alert(
+            "Folder Action Failed",
+            isPresented: Binding(
+                get: { folderPendingRename == nil && folderPendingDeletion == nil && folderMutationErrorMessage != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        folderMutationErrorMessage = nil
+                    }
+                }
+            )
+        ) {
+            Button("OK", role: .cancel) {
+                folderMutationErrorMessage = nil
+            }
+        } message: {
+            Text(folderMutationErrorMessage ?? "")
         }
     }
 
@@ -338,13 +522,16 @@ struct ContentView: View {
     }
 
     private func deleteFolderAndUpdateSelection(_ folder: QRFolder) {
+        guard qrViewModel.deleteFolder(id: folder.id) else {
+            folderMutationErrorMessage = "Couldn't delete folder. Please check disk permissions and try again."
+            return
+        }
         for item in folder.items {
             QRFolderGalleryView.removeCachedThumbnail(for: item)
         }
         if selectedDestination == .folder(folder.id) {
             selectedDestination = .tool(.qrCode)
         }
-        qrViewModel.deleteFolder(id: folder.id)
     }
 
     @ViewBuilder
@@ -416,7 +603,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(ConversionCategoryGroup.allCases) { group in
                         let isGroupExpanded = expandedUnitGroups.contains(group)
-                        let categories = ConversionCategory.allCases.filter { $0.group == group }
+                        let categories = Self.categoriesByGroup[group] ?? []
 
                         VStack(alignment: .leading, spacing: 2) {
                             UnitCategoryGroupRowView(
@@ -430,7 +617,7 @@ struct ContentView: View {
                                 },
                                 onSelect: {
                                     if unitViewModel.selectedCategory.group != group,
-                                       let firstCategory = ConversionCategory.allCases.first(where: { $0.group == group }) {
+                                       let firstCategory = categories.first {
                                         unitViewModel.selectedCategory = firstCategory
                                     }
                                     withAnimation(.easeInOut(duration: 0.2)) {
@@ -784,7 +971,7 @@ private struct FolderSidebarRowView: View {
                 Label("Delete Folder", systemImage: "trash")
             }
         }
-        .accessibilityLabel("\(folder.name) folder, \(folder.items.count) items")
+        .accessibilityLabel("\(folder.name) folder, \(folder.items.count == 1 ? "1 item" : "\(folder.items.count) items")")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -835,6 +1022,7 @@ struct QRStudioTopLevelRow: View {
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
         .foregroundColor(isSelected ? .white : .primary)
         .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -922,6 +1110,7 @@ private struct UnitConverterTopLevelRow: View {
         )
         .foregroundColor(isSelected ? .white : .primary)
         .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -1068,6 +1257,7 @@ struct DevToolsTopLevelRow: View {
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
         .foregroundColor(isSelected ? .white : .primary)
         .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

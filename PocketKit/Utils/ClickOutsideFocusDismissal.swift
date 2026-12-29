@@ -24,9 +24,20 @@ final class ClickOutsideFocusDismissalManager {
         }
     }
 
+    private final class WeakWindowLease {
+        weak var window: NSWindow?
+        var count: Int
+
+        init(_ window: NSWindow, count: Int = 1) {
+            self.window = window
+            self.count = count
+        }
+    }
+
     private var activeRetainCount: Int = 0
     nonisolated(unsafe) private var eventMonitor: Any?
     private var exclusionViews: [ObjectIdentifier: WeakNSView] = [:]
+    private var registeredWindows: [ObjectIdentifier: WeakWindowLease] = [:]
 
     private init() {}
 
@@ -38,6 +49,19 @@ final class ClickOutsideFocusDismissalManager {
     /// Whether the underlying `NSEvent` local monitor is currently installed.
     var isMonitoring: Bool {
         eventMonitor != nil
+    }
+
+    /// Returns `true` for system panels and transient window chrome (save/open/color/font
+    /// panels, popovers, menus, and status-bar popovers) that must never have their text
+    /// responder blurred by the workspace focus-dismissal monitor.
+    static func shouldIgnoreWindow(_ window: NSWindow) -> Bool {
+        if window is NSSavePanel || window is NSColorPanel || window is NSFontPanel {
+            return true
+        }
+        let windowClassName = NSStringFromClass(type(of: window))
+        return windowClassName.contains("Popover")
+            || windowClassName.contains("Menu")
+            || windowClassName.contains("StatusBar")
     }
 
     func retainMonitor() {
@@ -60,6 +84,32 @@ final class ClickOutsideFocusDismissalManager {
             NSEvent.removeMonitor(monitor)
             eventMonitor = nil
         }
+    }
+
+    func registerWindow(_ window: NSWindow) {
+        pruneDeallocatedWindows()
+        let key = ObjectIdentifier(window)
+        if let existing = registeredWindows[key], existing.window === window {
+            existing.count += 1
+        } else {
+            registeredWindows[key] = WeakWindowLease(window)
+        }
+    }
+
+    func unregisterWindow(_ window: NSWindow) {
+        let key = ObjectIdentifier(window)
+        if let existing = registeredWindows[key] {
+            existing.count -= 1
+            if existing.count <= 0 {
+                registeredWindows.removeValue(forKey: key)
+            }
+        }
+        pruneDeallocatedWindows()
+    }
+
+    func isWindowRegistered(_ window: NSWindow) -> Bool {
+        pruneDeallocatedWindows()
+        return registeredWindows[ObjectIdentifier(window)]?.window === window
     }
 
     func registerExclusionView(_ view: NSView) {
@@ -87,7 +137,7 @@ final class ClickOutsideFocusDismissalManager {
                 continue
             }
             let localPoint = view.convert(locationInWindow, from: nil)
-            if view.bounds.contains(localPoint) {
+            if view.visibleRect.contains(localPoint) {
                 matched = true
                 break
             }
@@ -103,13 +153,25 @@ final class ClickOutsideFocusDismissalManager {
         exclusionViews = exclusionViews.filter { $0.value.view != nil }
     }
 
+    private func pruneDeallocatedWindows() {
+        registeredWindows = registeredWindows.filter { $0.value.window != nil && $0.value.count > 0 }
+    }
+
     private func handleLeftMouseDown(_ event: NSEvent) {
         guard let window = event.window else { return }
 
-        // Keep popover/menu-internal clicks (e.g., Country/Region search bar padding
-        // or menu overlays) from prematurely blurring active search fields.
-        let windowClassName = NSStringFromClass(type(of: window))
-        if windowClassName.contains("Popover") || windowClassName.contains("Menu") {
+        // Never interfere with system panels (Open/Save/Color/Font) or transient
+        // popover/menu/status-bar windows.
+        if Self.shouldIgnoreWindow(window) {
+            return
+        }
+
+        // If one or more windows opted in via `.dismissTextFocusOnOutsideClick()`,
+        // scope focus dismissal strictly to those windows while keeping bare
+        // `retainMonitor()` usage working when no window registrations exist.
+        pruneDeallocatedWindows()
+        if !registeredWindows.isEmpty,
+           registeredWindows[ObjectIdentifier(window)]?.window !== window {
             return
         }
 
@@ -122,8 +184,14 @@ final class ClickOutsideFocusDismissalManager {
             return
         }
 
+        // Test the window's root frame view (`contentView?.superview`) first so
+        // titlebar/toolbar search fields and text fields are detected accurately,
+        // falling back to `contentView` if needed.
         let hitView: NSView?
-        if let contentView = window.contentView {
+        if let themeFrame = window.contentView?.superview,
+           let themeHit = themeFrame.hitTest(event.locationInWindow) {
+            hitView = themeHit
+        } else if let contentView = window.contentView {
             let pointInSuperview: NSPoint
             if let superview = contentView.superview {
                 pointInSuperview = superview.convert(event.locationInWindow, from: nil)
@@ -191,10 +259,63 @@ final class ClickOutsideFocusDismissalController {
 
     deinit {
         if isActive {
-            Task { @MainActor in
-                ClickOutsideFocusDismissalManager.shared.releaseMonitor()
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    ClickOutsideFocusDismissalManager.shared.releaseMonitor()
+                }
+            } else {
+                Task { @MainActor in
+                    ClickOutsideFocusDismissalManager.shared.releaseMonitor()
+                }
             }
         }
+    }
+}
+
+private struct FocusDismissalWindowRegistrationAnchor: NSViewRepresentable {
+    func makeNSView(context: Context) -> FocusDismissalWindowRegistrationNSView {
+        FocusDismissalWindowRegistrationNSView()
+    }
+
+    func updateNSView(_ nsView: FocusDismissalWindowRegistrationNSView, context: Context) {
+        nsView.registerCurrentWindowIfNeeded()
+    }
+
+    static func dismantleNSView(_ nsView: FocusDismissalWindowRegistrationNSView, coordinator: ()) {
+        nsView.unregisterCurrentWindow()
+    }
+}
+
+@MainActor
+private final class FocusDismissalWindowRegistrationNSView: NSView {
+    private weak var registeredWindow: NSWindow?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let previous = registeredWindow, previous !== window {
+            ClickOutsideFocusDismissalManager.shared.unregisterWindow(previous)
+            registeredWindow = nil
+        }
+        registerCurrentWindowIfNeeded()
+    }
+
+    func registerCurrentWindowIfNeeded() {
+        guard let window, registeredWindow !== window else { return }
+        if let previous = registeredWindow {
+            ClickOutsideFocusDismissalManager.shared.unregisterWindow(previous)
+        }
+        ClickOutsideFocusDismissalManager.shared.registerWindow(window)
+        registeredWindow = window
+    }
+
+    func unregisterCurrentWindow() {
+        guard let previous = registeredWindow else { return }
+        ClickOutsideFocusDismissalManager.shared.unregisterWindow(previous)
+        registeredWindow = nil
     }
 }
 
@@ -203,6 +324,7 @@ private struct ClickOutsideFocusDismissalModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .background(FocusDismissalWindowRegistrationAnchor())
             .onAppear {
                 controller.start()
             }
@@ -224,6 +346,10 @@ private struct FocusDismissalExclusionAnchor: NSViewRepresentable {
         if nsView.window != nil {
             ClickOutsideFocusDismissalManager.shared.registerExclusionView(nsView)
         }
+    }
+
+    static func dismantleNSView(_ nsView: FocusDismissalExclusionNSView, coordinator: ()) {
+        ClickOutsideFocusDismissalManager.shared.unregisterExclusionView(nsView)
     }
 }
 

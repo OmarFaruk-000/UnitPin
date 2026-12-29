@@ -36,9 +36,9 @@ extension View {
         self
             .padding()
             .background(Color(nsColor: .controlBackgroundColor))
-            .cornerRadius(12)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .stroke(Color.primary.opacity(0.08), lineWidth: 1)
             )
     }
@@ -47,9 +47,9 @@ extension View {
         self
             .padding()
             .background(.regularMaterial)
-            .cornerRadius(12)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .stroke(Color.primary.opacity(0.08), lineWidth: 1)
             )
             .shadow(color: .black.opacity(0.05), radius: 5, x: 0, y: 2)
@@ -78,15 +78,20 @@ struct CopyButton: View {
         Button(action: triggerCopy) {
             HStack(spacing: 6) {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .foregroundColor(copied ? .green : .primary)
+                    .foregroundStyle(copied ? .green : .primary)
                 Text(copied ? "Copied!" : label)
                     .font(PocketTypography.controlMedium)
-                    .foregroundColor(copied ? .green : .primary)
+                    .foregroundStyle(copied ? .green : .primary)
             }
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.bordered)
         .disabled(!hasCopyableContent)
+        .onChange(of: textToCopy) { _, _ in
+            resetTask?.cancel()
+            resetTask = nil
+            copied = false
+        }
         .onDisappear {
             resetTask?.cancel()
             resetTask = nil
@@ -95,13 +100,16 @@ struct CopyButton: View {
     }
 
     private func triggerCopy() {
+        let didCopy: Bool
         if let image = imageToCopy {
-            PasteboardHelper.copy(image: image)
+            didCopy = PasteboardHelper.copy(image: image)
         } else if let text = textToCopy, !text.isEmpty {
-            PasteboardHelper.copy(text: text)
+            didCopy = PasteboardHelper.copy(text: text)
         } else {
             return
         }
+
+        guard didCopy else { return }
 
         resetTask?.cancel()
         withAnimation(.spring()) {
