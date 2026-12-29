@@ -6,14 +6,14 @@
 import SwiftUI
 import AppKit
 
-enum QuickAccessTab: String, CaseIterable, Identifiable {
+nonisolated enum QuickAccessTab: String, CaseIterable, Identifiable, Hashable, Sendable {
     case convert = "Convert"
     case qr = "QR Code"
     case dev = "Dev Tools"
 
-    var id: String { rawValue }
+    nonisolated var id: String { rawValue }
 
-    var icon: String {
+    nonisolated var icon: String {
         switch self {
         case .convert: return "arrow.left.arrow.right"
         case .qr: return "qrcode"
@@ -21,7 +21,7 @@ enum QuickAccessTab: String, CaseIterable, Identifiable {
         }
     }
 
-    var toolSection: ToolSection {
+    nonisolated var toolSection: ToolSection {
         switch self {
         case .convert: return .unitConverter
         case .qr: return .qrCode
@@ -30,20 +30,102 @@ enum QuickAccessTab: String, CaseIterable, Identifiable {
     }
 }
 
-enum QuickDevMode: String, CaseIterable, Identifiable {
+nonisolated enum QuickDevMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     case json = "JSON"
     case base64 = "Base64"
     case url = "URL"
 
-    var id: String { rawValue }
+    nonisolated var id: String { rawValue }
 }
 
 struct MenuBarQuickAccessView: View {
+    nonisolated static let maxQuickConvertInputLength: Int = UnitQueryParser.maxQueryLength
+    nonisolated static let maxQuickQRInputCharacters: Int = 4_096
+    nonisolated static let maxQuickDevInputBytes: Int = 100_000
+
+    nonisolated static func sanitizeQuickConvertInput(_ raw: String) -> String {
+        guard !raw.isEmpty else { return "" }
+
+        var result = String()
+        result.reserveCapacity(min(raw.utf8.count, maxQuickConvertInputLength))
+        var count = 0
+
+        for character in raw {
+            if count >= maxQuickConvertInputLength {
+                break
+            }
+
+            if character == "\r\n"
+                || character == "\n"
+                || character == "\r"
+                || character == "\u{2028}"
+                || character == "\u{2029}" {
+                result.append(" ")
+                count += 1
+                continue
+            }
+
+            let scalars = character.unicodeScalars
+            if scalars.count == 1, let scalar = scalars.first {
+                let value = scalar.value
+                if value <= 0x1F || value == 0x7F {
+                    continue
+                }
+                result.append(character)
+                count += 1
+            } else {
+                var cleanedScalars = String.UnicodeScalarView()
+                var removedAny = false
+                for scalar in scalars {
+                    let value = scalar.value
+                    if value == 0x0A || value == 0x0D || value == 0x2028 || value == 0x2029 {
+                        cleanedScalars.append(" ")
+                        removedAny = true
+                    } else if value <= 0x1F || value == 0x7F {
+                        removedAny = true
+                    } else {
+                        cleanedScalars.append(scalar)
+                    }
+                }
+                if !removedAny {
+                    result.append(character)
+                    count += 1
+                } else if !cleanedScalars.isEmpty {
+                    for cleanedChar in String(cleanedScalars) {
+                        if count >= maxQuickConvertInputLength {
+                            break
+                        }
+                        result.append(cleanedChar)
+                        count += 1
+                    }
+                }
+            }
+        }
+
+        return result
+    }
+
+    nonisolated static func clampQuickQRInput(_ raw: String) -> String {
+        guard let cutoff = raw.index(
+            raw.startIndex,
+            offsetBy: maxQuickQRInputCharacters,
+            limitedBy: raw.endIndex
+        ), cutoff < raw.endIndex else {
+            return raw
+        }
+        return String(raw[..<cutoff])
+    }
+
+    nonisolated static func exceedsQuickDevLimit(_ text: String) -> Bool {
+        text.utf8.count > maxQuickDevInputBytes
+    }
+
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedTab: QuickAccessTab = .convert
     @State private var copyFeedbackText: String?
+    @State private var copyFeedbackIsError: Bool = false
     @State private var copyFeedbackTask: Task<Void, Never>?
 
     // MARK: - Quick Convert State
@@ -55,9 +137,11 @@ struct MenuBarQuickAccessView: View {
         let typographyBasePx: Double
     }
 
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+
     private static let editableNumberFormatter: NumberFormatter = {
         let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.locale = posixLocale
         formatter.numberStyle = .decimal
         formatter.usesGroupingSeparator = false
         formatter.decimalSeparator = "."
@@ -108,6 +192,7 @@ struct MenuBarQuickAccessView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .accessibilityLabel("Quick Tool")
             .padding(.horizontal, 14)
             .padding(.bottom, 10)
 
@@ -147,6 +232,8 @@ struct MenuBarQuickAccessView: View {
             cancelPendingDevOperation()
             copyFeedbackTask?.cancel()
             copyFeedbackTask = nil
+            copyFeedbackText = nil
+            copyFeedbackIsError = false
         }
         .onChange(of: selectedTab) { _, newTab in
             if newTab == .convert {
@@ -164,7 +251,12 @@ struct MenuBarQuickAccessView: View {
                 cancelPendingDevOperation()
             }
         }
-        .onChange(of: fromValueText) { _, _ in
+        .onChange(of: fromValueText) { _, newValue in
+            let sanitized = Self.sanitizeQuickConvertInput(newValue)
+            if sanitized != newValue {
+                fromValueText = sanitized
+                return
+            }
             refreshCachedSmartQueryMatch()
         }
         .onChange(of: digitalStorageMode) { _, _ in
@@ -224,16 +316,18 @@ struct MenuBarQuickAccessView: View {
             Spacer()
 
             if let feedback = copyFeedbackText {
+                let feedbackColor: Color = copyFeedbackIsError ? .orange : .green
+                let feedbackIcon = copyFeedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
                 HStack(spacing: 4) {
-                    Image(systemName: "checkmark.circle.fill")
+                    Image(systemName: feedbackIcon)
                         .font(.system(size: 10))
                     Text(feedback)
                         .font(.system(size: 10, weight: .semibold))
                 }
-                .foregroundStyle(.green)
+                .foregroundStyle(feedbackColor)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(Color.green.opacity(0.12), in: Capsule())
+                .background(feedbackColor.opacity(0.12), in: Capsule())
                 .transition(.opacity.combined(with: .scale(scale: 0.95)))
             }
         }
@@ -303,8 +397,7 @@ struct MenuBarQuickAccessView: View {
                 guard newCategory != convertCategory else { return }
                 if convertCategory == .length && newCategory != .length {
                     let trimmed = fromValueText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let normalized = Self.normalizeFeetInchesQuotes(trimmed)
-                    if let feetValue = UnitExpressionParser.parseFeetAndInches(normalized),
+                    if let feetValue = UnitExpressionParser.parseFeetAndInches(trimmed),
                        feetValue.isFinite {
                         fromValueText = formatEditableNumericValue(feetValue)
                     }
@@ -345,8 +438,7 @@ struct MenuBarQuickAccessView: View {
                 let nextIsFeet = units.indices.contains(newIndex) && units[newIndex].symbol == "ft"
                 if wasLengthFeet && !nextIsFeet {
                     let trimmed = fromValueText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let normalized = Self.normalizeFeetInchesQuotes(trimmed)
-                    if let feetValue = UnitExpressionParser.parseFeetAndInches(normalized),
+                    if let feetValue = UnitExpressionParser.parseFeetAndInches(trimmed),
                        feetValue.isFinite {
                         fromValueText = formatEditableNumericValue(feetValue)
                     }
@@ -392,8 +484,7 @@ struct MenuBarQuickAccessView: View {
         guard !trimmed.isEmpty else { return nil }
 
         if convertCategory == .length && safeFromUnit.symbol == "ft" {
-            let normalized = Self.normalizeFeetInchesQuotes(trimmed)
-            if let feetValue = UnitExpressionParser.parseFeetAndInches(normalized),
+            if let feetValue = UnitExpressionParser.parseFeetAndInches(trimmed),
                feetValue.isFinite {
                 return feetValue
             }
@@ -510,6 +601,7 @@ struct MenuBarQuickAccessView: View {
 
     private var quickConvertView: some View {
         let resolved = activeConversionResolution
+        let formattedResult = resolved.map { formatNumericValue($0.convertedValue) } ?? "—"
 
         return VStack(alignment: .leading, spacing: 10) {
             if !pinnedPairs.isEmpty {
@@ -518,11 +610,11 @@ struct MenuBarQuickAccessView: View {
 
             quickConvertCategoryRow
             quickConvertInputSection
-            quickConvertResultCard(resolved: resolved)
+            quickConvertResultCard(resolved: resolved, formattedResult: formattedResult)
 
             Spacer(minLength: 0)
 
-            quickConvertActionRow(resolved: resolved)
+            quickConvertActionRow(resolved: resolved, formattedResult: formattedResult)
         }
     }
 
@@ -539,6 +631,7 @@ struct MenuBarQuickAccessView: View {
                 }
             }
             .labelsHidden()
+            .accessibilityLabel("Conversion Category")
             .frame(width: 176)
         }
 
@@ -555,6 +648,7 @@ struct MenuBarQuickAccessView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                .accessibilityLabel("Storage Standard")
                 .controlSize(.small)
                 .frame(width: 176)
             }
@@ -645,9 +739,17 @@ struct MenuBarQuickAccessView: View {
                 }
 
                 Button {
-                    if let text = NSPasteboard.general.string(forType: .string) {
-                        fromValueText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard let text = NSPasteboard.general.string(forType: .string) else {
+                        showCopyFeedback("Clipboard empty", isError: true)
+                        return
                     }
+                    let sanitized = Self.sanitizeQuickConvertInput(text)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !sanitized.isEmpty else {
+                        showCopyFeedback("Clipboard empty", isError: true)
+                        return
+                    }
+                    fromValueText = sanitized
                 } label: {
                     Image(systemName: "doc.on.clipboard")
                         .font(.system(size: 12))
@@ -662,12 +764,12 @@ struct MenuBarQuickAccessView: View {
                     quickConvertUnitPickerOptions(indexedUnits: indexedUnits)
                 }
                 .labelsHidden()
+                .accessibilityLabel("From Unit")
 
                 Button {
                     if convertCategory == .length && safeFromUnit.symbol == "ft" && safeToUnit.symbol != "ft" {
                         let trimmed = fromValueText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let normalized = Self.normalizeFeetInchesQuotes(trimmed)
-                        if let feetValue = UnitExpressionParser.parseFeetAndInches(normalized),
+                        if let feetValue = UnitExpressionParser.parseFeetAndInches(trimmed),
                            feetValue.isFinite {
                             fromValueText = formatEditableNumericValue(feetValue)
                         }
@@ -688,6 +790,7 @@ struct MenuBarQuickAccessView: View {
                     quickConvertUnitPickerOptions(indexedUnits: indexedUnits)
                 }
                 .labelsHidden()
+                .accessibilityLabel("To Unit")
             }
         }
     }
@@ -764,8 +867,10 @@ struct MenuBarQuickAccessView: View {
         }
     }
 
-    private func quickConvertResultCard(resolved: QuickConvertResolution?) -> some View {
-        let formattedResult = resolved.map { formatNumericValue($0.convertedValue) } ?? "—"
+    private func quickConvertResultCard(
+        resolved: QuickConvertResolution?,
+        formattedResult: String
+    ) -> some View {
         let targetSymbol = resolved?.toUnit.symbol ?? safeToUnit.symbol
         let compound = activeCompoundReadout(for: resolved)
         let belowAbsoluteZero = isTemperatureBelowAbsoluteZero(for: resolved)
@@ -816,23 +921,30 @@ struct MenuBarQuickAccessView: View {
         )
     }
 
-    private func quickConvertActionRow(resolved: QuickConvertResolution?) -> some View {
-        let isDisabled = (resolved == nil)
-        let formattedResult = resolved.map { formatNumericValue($0.convertedValue) } ?? "—"
+    private func quickConvertActionRow(
+        resolved: QuickConvertResolution?,
+        formattedResult: String
+    ) -> some View {
+        let trimmedResult = formattedResult.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isCopyDisabled = (resolved == nil || trimmedResult.isEmpty || formattedResult == "—")
+        let isSaveDisabled = (resolved == nil)
         let targetSymbol = resolved?.toUnit.symbol ?? safeToUnit.symbol
 
         return HStack(spacing: 8) {
             Button {
-                let copyValue = "\(formattedResult) \(targetSymbol)"
-                PasteboardHelper.copy(text: copyValue)
-                showCopyFeedback("Copied!")
+                let copyValue = targetSymbol.isEmpty ? formattedResult : "\(formattedResult) \(targetSymbol)"
+                if PasteboardHelper.copy(text: copyValue) {
+                    showCopyFeedback("Copied!")
+                } else {
+                    showCopyFeedback("Couldn't copy", isError: true)
+                }
             } label: {
                 Label("Copy Result", systemImage: "doc.on.doc")
                     .font(.system(size: 12, weight: .medium))
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
-            .disabled(isDisabled)
+            .disabled(isCopyDisabled)
 
             Button {
                 saveCurrentConversionToHistory()
@@ -842,20 +954,26 @@ struct MenuBarQuickAccessView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
-            .disabled(isDisabled)
+            .disabled(isSaveDisabled)
         }
     }
 
     private func reloadPinnedPairs() {
-        pinnedPairs = HistoryStorageService.shared.loadFavorites()
+        do {
+            pinnedPairs = try HistoryStorageService.shared.loadFavoritesThrowing()
+        } catch {
+            // Preserve existing pinnedPairs on transient read failure.
+        }
     }
 
     private func reloadConverterPreferences() {
-        let prefs = HistoryStorageService.shared.loadPreferences()
-        preferredDecimalPrecision = max(0, prefs.decimalPrecision)
-        preferredTypographyBasePx = prefs.typographyBasePx.isFinite
-            ? max(1.0, prefs.typographyBasePx)
-            : 16.0
+        do {
+            let prefs = try HistoryStorageService.shared.loadPreferencesThrowing()
+            preferredDecimalPrecision = UnitConverterPreferences.sanitizedDecimalPrecision(prefs.decimalPrecision)
+            preferredTypographyBasePx = UnitConverterPreferences.sanitizedTypographyBasePx(prefs.typographyBasePx)
+        } catch {
+            // Preserve existing preferences on transient read failure.
+        }
     }
 
     private func isPinnedPairActive(
@@ -1024,8 +1142,12 @@ struct MenuBarQuickAccessView: View {
             storageModeRawValue: resolved.category == .digitalStorage ? resolved.storageMode.rawValue : nil
         )
 
-        let result = HistoryStorageService.shared.appendHistoryRecord(newRecord)
-        showCopyFeedback(result.didInsert ? "Saved!" : "Already saved!")
+        do {
+            let result = try HistoryStorageService.shared.appendHistoryRecordThrowing(newRecord)
+            showCopyFeedback(result.didInsert ? "Saved!" : "Already saved!")
+        } catch {
+            showCopyFeedback("Couldn't save", isError: true)
+        }
     }
 
     private func formatNumericValue(_ rawValue: Double) -> String {
@@ -1037,10 +1159,9 @@ struct MenuBarQuickAccessView: View {
 
         let cleaned = UnitConversionService.shared.cleanFloatingPointNoise(rawValue)
         let value = (cleaned == 0.0) ? 0.0 : cleaned
-        let posixLocale = Locale(identifier: "en_US_POSIX")
 
         if abs(value) >= 1e12 || (abs(value) > 0 && abs(value) < 1e-6) {
-            let raw = String(format: "%.8e", locale: posixLocale, value).lowercased()
+            let raw = String(format: "%.8e", locale: Self.posixLocale, value).lowercased()
             guard let eIndex = raw.firstIndex(of: "e") else { return raw }
             var mantissa = String(raw[..<eIndex])
             let exponent = raw[raw.index(after: eIndex)...]
@@ -1062,16 +1183,6 @@ struct MenuBarQuickAccessView: View {
         return formatted
     }
 
-    private static func normalizeFeetInchesQuotes(_ input: String) -> String {
-        input
-            .replacingOccurrences(of: "’", with: "'")
-            .replacingOccurrences(of: "‘", with: "'")
-            .replacingOccurrences(of: "′", with: "'")
-            .replacingOccurrences(of: "”", with: "\"")
-            .replacingOccurrences(of: "“", with: "\"")
-            .replacingOccurrences(of: "″", with: "\"")
-    }
-
     // MARK: - Mode 2: Quick QR
 
     private var quickQRView: some View {
@@ -1080,9 +1191,14 @@ struct MenuBarQuickAccessView: View {
                 TextField("Enter URL or text...", text: $qrInputText)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
-                    .onChange(of: qrInputText) { _, _ in
+                    .onChange(of: qrInputText) { _, newValue in
+                        let clamped = Self.clampQuickQRInput(newValue)
+                        if clamped != newValue {
+                            qrInputText = clamped
+                            return
+                        }
                         guard selectedTab == .qr else { return }
-                        regenerateQRCode()
+                        regenerateQRCode(debounced: true)
                     }
 
                 if !qrInputText.isEmpty {
@@ -1112,6 +1228,7 @@ struct MenuBarQuickAccessView: View {
                         .interpolation(.none)
                         .resizable()
                         .scaledToFit()
+                        .accessibilityLabel("Generated QR code")
                         .padding(10)
                         .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .padding(12)
@@ -1142,9 +1259,11 @@ struct MenuBarQuickAccessView: View {
 
             HStack(spacing: 8) {
                 Button {
-                    if let string = NSPasteboard.general.string(forType: .string) {
-                        qrInputText = string
+                    guard let string = NSPasteboard.general.string(forType: .string), !string.isEmpty else {
+                        showCopyFeedback("Clipboard empty", isError: true)
+                        return
                     }
+                    qrInputText = Self.clampQuickQRInput(string)
                 } label: {
                     Label("Paste from Clipboard", systemImage: "doc.on.clipboard")
                         .font(.system(size: 11, weight: .medium))
@@ -1154,8 +1273,11 @@ struct MenuBarQuickAccessView: View {
 
                 Button {
                     guard let image = qrImage else { return }
-                    PasteboardHelper.copy(image: image)
-                    showCopyFeedback("Copied QR!")
+                    if PasteboardHelper.copy(image: image) {
+                        showCopyFeedback("Copied QR!")
+                    } else {
+                        showCopyFeedback("Couldn't copy", isError: true)
+                    }
                 } label: {
                     Label("Copy QR Image", systemImage: "doc.on.doc")
                         .font(.system(size: 11, weight: .medium))
@@ -1170,7 +1292,11 @@ struct MenuBarQuickAccessView: View {
     // MARK: - Mode 3: Quick Dev
 
     private var quickDevView: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let isDevActionDisabled = devOperationTask != nil
+            || (!Self.exceedsQuickDevLimit(devInputText)
+                && devInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Picker("Dev Tool", selection: $devMode) {
                     ForEach(QuickDevMode.allCases) { mode in
@@ -1179,6 +1305,7 @@ struct MenuBarQuickAccessView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                .accessibilityLabel("Developer Tool Mode")
                 .onChange(of: devMode) { _, _ in
                     cancelPendingDevOperation()
                     devErrorMessage = nil
@@ -1186,11 +1313,24 @@ struct MenuBarQuickAccessView: View {
                 }
 
                 Button {
-                    if let text = NSPasteboard.general.string(forType: .string) {
-                        cancelPendingDevOperation()
-                        devInputText = text
-                        devErrorMessage = nil
+                    guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
+                        showCopyFeedback("Clipboard empty", isError: true)
+                        return
                     }
+                    if Self.exceedsQuickDevLimit(text) {
+                        cancelPendingDevOperation()
+                        devOutputText = ""
+                        devErrorMessage = "Clipboard exceeds Quick Access limit (100 KB). Open Full Window for large files."
+                        showCopyFeedback("Too large for Quick Access", isError: true)
+                        return
+                    }
+                    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        showCopyFeedback("Clipboard empty", isError: true)
+                        return
+                    }
+                    cancelPendingDevOperation()
+                    devInputText = text
+                    devErrorMessage = nil
                 } label: {
                     Image(systemName: "doc.on.clipboard")
                         .font(.system(size: 11))
@@ -1235,6 +1375,7 @@ struct MenuBarQuickAccessView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
+                    .disabled(isDevActionDisabled)
 
                     Button {
                         runQuickJSON(minify: true)
@@ -1244,6 +1385,7 @@ struct MenuBarQuickAccessView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
+                    .disabled(isDevActionDisabled)
 
                 case .base64:
                     Button {
@@ -1254,6 +1396,7 @@ struct MenuBarQuickAccessView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
+                    .disabled(isDevActionDisabled)
 
                     Button {
                         runQuickBase64(decode: true)
@@ -1263,6 +1406,7 @@ struct MenuBarQuickAccessView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
+                    .disabled(isDevActionDisabled)
 
                 case .url:
                     Button {
@@ -1273,6 +1417,7 @@ struct MenuBarQuickAccessView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
+                    .disabled(isDevActionDisabled)
 
                     Button {
                         runQuickURL(decode: true)
@@ -1282,6 +1427,7 @@ struct MenuBarQuickAccessView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
+                    .disabled(isDevActionDisabled)
                 }
             }
 
@@ -1313,8 +1459,11 @@ struct MenuBarQuickAccessView: View {
             )
 
             Button {
-                PasteboardHelper.copy(text: devOutputText)
-                showCopyFeedback("Copied!")
+                if PasteboardHelper.copy(text: devOutputText) {
+                    showCopyFeedback("Copied!")
+                } else {
+                    showCopyFeedback("Couldn't copy", isError: true)
+                }
             } label: {
                 Label("Copy Output", systemImage: "doc.on.doc")
                     .font(.system(size: 12, weight: .medium))
@@ -1335,10 +1484,10 @@ struct MenuBarQuickAccessView: View {
                 return
             }
         }
-        regenerateQRCode()
+        regenerateQRCode(debounced: false)
     }
 
-    private func regenerateQRCode() {
+    private func regenerateQRCode(debounced: Bool = false) {
         qrRenderTask?.cancel()
         qrRenderTask = nil
 
@@ -1380,6 +1529,13 @@ struct MenuBarQuickAccessView: View {
         qrErrorMessage = nil
 
         qrRenderTask = Task { @MainActor in
+            if debounced {
+                try? await Task.sleep(for: .milliseconds(80))
+                guard !Task.isCancelled,
+                      selectedTab == .qr,
+                      qrGenerationCounter == currentGeneration else { return }
+            }
+
             let workerTask = Task.detached(priority: .userInitiated) { () -> CGImage? in
                 guard !Task.isCancelled else { return nil }
                 let matrix = QRCodeService.extractPDFQRMatrix(
@@ -1441,6 +1597,12 @@ struct MenuBarQuickAccessView: View {
         let expectedMode = devMode
         let input = devInputText
 
+        if Self.exceedsQuickDevLimit(input) {
+            devOutputText = ""
+            devErrorMessage = "Input exceeds Quick Access limit (100 KB). Open Full Window for large files."
+            return
+        }
+
         guard !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             devOutputText = ""
             devErrorMessage = "Enter JSON input first."
@@ -1487,73 +1649,122 @@ struct MenuBarQuickAccessView: View {
 
     private func runQuickBase64(decode: Bool) {
         cancelPendingDevOperation()
+        let generation = devGenerationCounter
+        let expectedMode = devMode
         let input = devInputText
+
+        if Self.exceedsQuickDevLimit(input) {
+            devOutputText = ""
+            devErrorMessage = "Input exceeds Quick Access limit (100 KB). Open Full Window for large files."
+            return
+        }
+
         guard !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             devOutputText = ""
             devErrorMessage = "Enter text input first."
             return
         }
 
-        if decode {
-            if let decoded = DeveloperToolService.shared.decodeBase64(input) {
-                devOutputText = decoded
+        let service = DeveloperToolService.shared
+        devOperationTask = Task { @MainActor in
+            let workerTask = Task.detached(priority: .userInitiated) { () -> String? in
+                guard !Task.isCancelled else { return nil }
+                let output = decode ? service.decodeBase64(input) : service.encodeBase64(input)
+                guard !Task.isCancelled else { return nil }
+                return output
+            }
+
+            let output = await withTaskCancellationHandler {
+                await workerTask.value
+            } onCancel: {
+                workerTask.cancel()
+            }
+
+            guard !Task.isCancelled,
+                  devGenerationCounter == generation,
+                  devMode == expectedMode else {
+                return
+            }
+
+            if let output {
+                devOutputText = output
                 devErrorMessage = nil
             } else {
                 devOutputText = ""
-                devErrorMessage = "Invalid Base64 string."
+                devErrorMessage = decode
+                    ? "Invalid Base64 string."
+                    : "Unable to encode input as Base64."
             }
-        } else {
-            if let encoded = DeveloperToolService.shared.encodeBase64(input) {
-                devOutputText = encoded
-                devErrorMessage = nil
-            } else {
-                devOutputText = ""
-                devErrorMessage = "Unable to encode input as Base64."
-            }
+            devOperationTask = nil
         }
     }
 
     private func runQuickURL(decode: Bool) {
         cancelPendingDevOperation()
+        let generation = devGenerationCounter
+        let expectedMode = devMode
         let input = devInputText
+
+        if Self.exceedsQuickDevLimit(input) {
+            devOutputText = ""
+            devErrorMessage = "Input exceeds Quick Access limit (100 KB). Open Full Window for large files."
+            return
+        }
+
         guard !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             devOutputText = ""
             devErrorMessage = "Enter URL or text input first."
             return
         }
 
-        if decode {
-            if let decoded = DeveloperToolService.shared.urlDecode(input) {
-                devOutputText = decoded
+        let service = DeveloperToolService.shared
+        devOperationTask = Task { @MainActor in
+            let workerTask = Task.detached(priority: .userInitiated) { () -> String? in
+                guard !Task.isCancelled else { return nil }
+                let output = decode ? service.urlDecode(input) : service.urlEncode(input, mode: .full)
+                guard !Task.isCancelled else { return nil }
+                return output
+            }
+
+            let output = await withTaskCancellationHandler {
+                await workerTask.value
+            } onCancel: {
+                workerTask.cancel()
+            }
+
+            guard !Task.isCancelled,
+                  devGenerationCounter == generation,
+                  devMode == expectedMode else {
+                return
+            }
+
+            if let output {
+                devOutputText = output
                 devErrorMessage = nil
             } else {
                 devOutputText = ""
-                devErrorMessage = "Invalid percent-encoded URL string."
+                devErrorMessage = decode
+                    ? "Invalid percent-encoded URL string."
+                    : "Unable to URL-encode input."
             }
-        } else {
-            if let encoded = DeveloperToolService.shared.urlEncode(input, mode: .full) {
-                devOutputText = encoded
-                devErrorMessage = nil
-            } else {
-                devOutputText = ""
-                devErrorMessage = "Unable to URL-encode input."
-            }
+            devOperationTask = nil
         }
     }
 
-    private func showCopyFeedback(_ message: String) {
+    private func showCopyFeedback(_ message: String, isError: Bool = false) {
         copyFeedbackTask?.cancel()
         withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
             copyFeedbackText = message
+            copyFeedbackIsError = isError
         }
-        copyFeedbackTask = Task {
+        copyFeedbackTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
             guard !Task.isCancelled else { return }
-            await MainActor.run {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    copyFeedbackText = nil
-                }
+            withAnimation(.easeOut(duration: 0.2)) {
+                copyFeedbackText = nil
+                copyFeedbackIsError = false
             }
+            copyFeedbackTask = nil
         }
     }
 
@@ -1561,29 +1772,19 @@ struct MenuBarQuickAccessView: View {
         let targetTool = selectedTab.toolSection
         NSApp.activate(ignoringOtherApps: true)
 
-        let existingMainWindow = NSApp.orderedWindows.first { window in
-            !(window is NSPanel) &&
-            window.canBecomeMain &&
-            (window.isVisible || window.isMiniaturized)
-        } ?? NSApp.windows.first { window in
-            !(window is NSPanel) &&
-            window.canBecomeMain &&
-            (window.isVisible || window.isMiniaturized)
-        }
-
-        if let existingMainWindow {
+        if let existingMainWindow = MainWindowRegistry.frontmostMainWindow() {
             if existingMainWindow.isMiniaturized {
                 existingMainWindow.deminiaturize(nil)
             }
             existingMainWindow.makeKeyAndOrderFront(nil)
             NotificationCenter.default.post(
-                name: Notification.Name("NavigateToTool"),
+                name: PocketKitNavigation.navigateToToolNotification,
                 object: existingMainWindow,
-                userInfo: ["tool": targetTool]
+                userInfo: [PocketKitNavigation.toolUserInfoKey: targetTool]
             )
         } else {
             PendingWindowNavigationStore.enqueue(tool: targetTool)
-            openWindow(id: "main")
+            openWindow(id: PocketKitNavigation.mainWindowID)
         }
 
         dismiss()
