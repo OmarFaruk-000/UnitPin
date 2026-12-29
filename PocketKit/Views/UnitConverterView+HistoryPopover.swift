@@ -583,7 +583,7 @@ private struct UnitHistoryRowCard: View {
                !storageMode.isEmpty {
                 Text(storageMode)
                     .font(PocketTypography.monoMeta)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AdaptiveSecondaryText())
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(
@@ -597,7 +597,7 @@ private struct UnitHistoryRowCard: View {
             TimelineView(.everyMinute) { _ in
                 Text(item.timestamp.formatted(.relative(presentation: .named)))
                     .font(PocketTypography.helper)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AdaptiveSecondaryText())
                     .lineLimit(1)
             }
         }
@@ -608,7 +608,7 @@ private struct UnitHistoryRowCard: View {
         let toSymbol = ConversionRecord.displayUnitLabel(for: item.toUnit)
 
         return Text(
-            "\(Text(item.fromValue).foregroundStyle(.primary)) \(Text(fromSymbol).font(PocketTypography.controlMedium).foregroundStyle(.secondary)) \(Text("→").foregroundStyle(.tertiary)) \(Text(item.toValue).foregroundStyle(.primary)) \(Text(toSymbol).font(PocketTypography.controlMedium).foregroundStyle(.secondary))"
+            "\(Text(item.fromValue).foregroundStyle(.primary)) \(Text(fromSymbol).font(PocketTypography.controlMedium).foregroundStyle(AdaptiveSecondaryText())) \(Text("→").foregroundStyle(AdaptiveMutedText())) \(Text(item.toValue).foregroundStyle(.primary)) \(Text(toSymbol).font(PocketTypography.controlMedium).foregroundStyle(AdaptiveSecondaryText()))"
         )
         .font(PocketTypography.controlMedium.weight(.semibold))
         .monospacedDigit()
@@ -624,7 +624,7 @@ private struct UnitHistoryRowCard: View {
         return HStack(alignment: .center, spacing: 6) {
             Text("\(fromName) → \(toName)")
                 .font(PocketTypography.helper)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AdaptiveSecondaryText())
                 .lineLimit(1)
                 .truncationMode(.tail)
 

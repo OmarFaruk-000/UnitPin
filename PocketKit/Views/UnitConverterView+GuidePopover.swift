@@ -592,7 +592,7 @@ struct UnitGuidePopoverView: View {
                             if index > 0 {
                                 Text("/")
                                     .font(PocketTypography.helper)
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(AdaptiveMutedText())
                             }
                             keycapBadge(key)
                         }

@@ -410,7 +410,7 @@ struct UnitConverterView: View {
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(AdaptiveWorkspaceCanvas())
         .background(
             UnitConverterWindowAccessor { window in
                 undoKeyMonitor.attach(window: window)
