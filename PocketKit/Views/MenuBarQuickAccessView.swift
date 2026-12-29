@@ -122,6 +122,8 @@ struct MenuBarQuickAccessView: View {
 
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.touchMetrics) private var touchMetrics
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
 
     @State private var selectedTab: QuickAccessTab = .convert
     @State private var copyFeedbackText: String?
@@ -217,7 +219,10 @@ struct MenuBarQuickAccessView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
         }
-        .frame(width: 364, height: 468)
+        .frame(
+            width: (touchComfortEnabled && selectedTab == .convert) ? 396 : 364,
+            height: (touchComfortEnabled && selectedTab == .convert) ? 560 : 468
+        )
         .onAppear {
             reloadPinnedPairs()
             reloadConverterPreferences()
@@ -603,7 +608,7 @@ struct MenuBarQuickAccessView: View {
         let resolved = activeConversionResolution
         let formattedResult = resolved.map { formatNumericValue($0.convertedValue) } ?? "—"
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: touchComfortEnabled ? 8 : 6) {
             if !pinnedPairs.isEmpty {
                 quickConvertPinnedStrip(activeSmartQueryMatch: resolved?.smartQueryMatch)
             }
@@ -631,8 +636,11 @@ struct MenuBarQuickAccessView: View {
                 }
             }
             .labelsHidden()
+            .controlSize(touchComfortEnabled ? .large : .regular)
             .accessibilityLabel("Conversion Category")
-            .frame(width: 176)
+            .frame(width: touchComfortEnabled ? 196 : 176)
+            .frame(minHeight: touchComfortEnabled ? touchMetrics.listRowMinHeight : 28)
+            .contentShape(Rectangle())
         }
 
         if convertCategory == .digitalStorage {
@@ -649,8 +657,9 @@ struct MenuBarQuickAccessView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .accessibilityLabel("Storage Standard")
-                .controlSize(.small)
-                .frame(width: 176)
+                .controlSize(touchComfortEnabled ? .regular : .small)
+                .frame(width: touchComfortEnabled ? 196 : 176)
+                .frame(minHeight: touchComfortEnabled ? 36 : 24)
             }
         }
     }
@@ -658,7 +667,7 @@ struct MenuBarQuickAccessView: View {
     private func quickConvertPinnedStrip(activeSmartQueryMatch: UnitQueryMatch?) -> some View {
         let displayedPairs = Array(pinnedPairs.prefix(6))
         return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: touchComfortEnabled ? touchMetrics.controlSpacing : 6) {
                 ForEach(displayedPairs) { pair in
                     pinnedPairChip(pair, activeSmartQueryMatch: activeSmartQueryMatch)
                 }
@@ -681,14 +690,15 @@ struct MenuBarQuickAccessView: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "star.fill")
-                    .font(.system(size: 8.5, weight: .semibold))
+                    .font(.system(size: touchComfortEnabled ? 10 : 8.5, weight: .semibold))
                     .foregroundStyle(.orange)
                 Text(label)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: touchComfortEnabled ? 11.5 : 10.5, weight: .medium))
                     .lineLimit(1)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.horizontal, touchComfortEnabled ? 11 : 8)
+            .padding(.vertical, touchComfortEnabled ? 8 : 4)
+            .frame(minHeight: touchComfortEnabled ? touchMetrics.chipMinSize : nil)
             .background {
                 if isActive {
                     Capsule()
@@ -707,6 +717,8 @@ struct MenuBarQuickAccessView: View {
                         .stroke(AdaptiveBorderColor(), lineWidth: 1)
                 }
             }
+            .frame(minHeight: touchMetrics.listRowMinHeight)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(helpText)
@@ -716,10 +728,11 @@ struct MenuBarQuickAccessView: View {
     private var quickConvertInputSection: some View {
         let indexedUnits = Array(currentUnits.enumerated())
 
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        return VStack(alignment: .leading, spacing: touchComfortEnabled ? 8 : 6) {
+            HStack(spacing: touchComfortEnabled ? 8 : 6) {
                 TextField("Value, math, or e.g. 180 cm to ft", text: $fromValueText)
                     .textFieldStyle(.roundedBorder)
+                    .controlSize(touchComfortEnabled ? .large : .regular)
                     .font(.system(size: 13, weight: .medium, design: .monospaced))
                     .onSubmit {
                         applySmartQueryIfMatched()
@@ -730,8 +743,9 @@ struct MenuBarQuickAccessView: View {
                         fromValueText = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
+                            .font(.system(size: touchComfortEnabled ? 14 : 12))
                             .foregroundStyle(.secondary)
+                            .touchHitTarget()
                     }
                     .buttonStyle(.plain)
                     .help("Clear Input")
@@ -752,18 +766,23 @@ struct MenuBarQuickAccessView: View {
                     fromValueText = sanitized
                 } label: {
                     Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 12))
+                        .font(.system(size: touchComfortEnabled ? 13.5 : 12))
                 }
                 .buttonStyle(.bordered)
+                .controlSize(touchComfortEnabled ? .large : .regular)
+                .touchHitTarget()
                 .help("Paste value from Clipboard")
                 .accessibilityLabel("Paste value from Clipboard")
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: touchMetrics.controlSpacing) {
                 Picker("From", selection: fromUnitPickerBinding) {
                     quickConvertUnitPickerOptions(indexedUnits: indexedUnits)
                 }
                 .labelsHidden()
+                .controlSize(touchComfortEnabled ? .large : .regular)
+                .frame(minHeight: touchMetrics.minHitTarget)
+                .contentShape(Rectangle())
                 .accessibilityLabel("From Unit")
 
                 Button {
@@ -779,9 +798,11 @@ struct MenuBarQuickAccessView: View {
                     toUnitIndex = previousFrom
                 } label: {
                     Image(systemName: "arrow.left.arrow.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: touchComfortEnabled ? 12.5 : 11, weight: .semibold))
                 }
                 .buttonStyle(.bordered)
+                .controlSize(touchComfortEnabled ? .large : .regular)
+                .touchHitTarget()
                 .disabled(fromUnitIndex == toUnitIndex)
                 .help("Swap Units")
                 .accessibilityLabel("Swap Units")
@@ -790,6 +811,9 @@ struct MenuBarQuickAccessView: View {
                     quickConvertUnitPickerOptions(indexedUnits: indexedUnits)
                 }
                 .labelsHidden()
+                .controlSize(touchComfortEnabled ? .large : .regular)
+                .frame(minHeight: touchMetrics.minHitTarget)
+                .contentShape(Rectangle())
                 .accessibilityLabel("To Unit")
             }
         }
@@ -859,7 +883,9 @@ struct MenuBarQuickAccessView: View {
                     applySmartQuery(match)
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .controlSize(touchComfortEnabled ? .regular : .small)
+                .frame(minHeight: touchComfortEnabled ? touchMetrics.chipMinSize : 24)
+                .contentShape(Rectangle())
                 .help(applyHelpText)
             } else {
                 Spacer()
@@ -912,7 +938,7 @@ struct MenuBarQuickAccessView: View {
                     .foregroundStyle(.orange)
             }
         }
-        .padding(12)
+        .padding(touchComfortEnabled ? 14 : 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AdaptiveCardBackground(), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
@@ -930,7 +956,7 @@ struct MenuBarQuickAccessView: View {
         let isSaveDisabled = (resolved == nil)
         let targetSymbol = resolved?.toUnit.symbol ?? safeToUnit.symbol
 
-        return HStack(spacing: 8) {
+        return HStack(spacing: touchMetrics.controlSpacing) {
             Button {
                 let copyValue = targetSymbol.isEmpty ? formattedResult : "\(formattedResult) \(targetSymbol)"
                 if PasteboardHelper.copy(text: copyValue) {
@@ -940,20 +966,26 @@ struct MenuBarQuickAccessView: View {
                 }
             } label: {
                 Label("Copy Result", systemImage: "doc.on.doc")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: touchComfortEnabled ? 13 : 12, weight: .medium))
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
+            .controlSize(touchComfortEnabled ? .large : .regular)
+            .frame(minHeight: touchMetrics.minHitTarget)
+            .contentShape(Rectangle())
             .disabled(isCopyDisabled)
 
             Button {
                 saveCurrentConversionToHistory()
             } label: {
                 Label("Save", systemImage: "bookmark")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: touchComfortEnabled ? 13 : 12, weight: .medium))
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
+            .controlSize(touchComfortEnabled ? .large : .regular)
+            .frame(minHeight: touchMetrics.minHitTarget)
+            .contentShape(Rectangle())
             .disabled(isSaveDisabled)
         }
     }

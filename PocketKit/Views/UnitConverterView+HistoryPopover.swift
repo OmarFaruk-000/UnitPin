@@ -24,11 +24,14 @@ struct UnitHistoryPopoverView: View {
     let onRequestClearAll: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.touchMetrics) private var touchMetrics
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
     @FocusState private var isSearchFocused: Bool
     @State private var isClearHovered: Bool = false
     @State private var lastSelectionAnchorID: UUID?
     @State private var rowFrames: [UUID: CGRect] = [:]
     @State private var isDragSelecting: Bool = false
+    @State private var isDragIgnoredForScroll: Bool = false
     @State private var dragInitialSelection: Set<UUID> = []
     @State private var dragTargetSelectState: Bool = true
 
@@ -49,19 +52,19 @@ struct UnitHistoryPopoverView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             headerSection
-                .padding(.horizontal, 14)
-                .padding(.top, 14)
+                .padding(.horizontal, touchComfortEnabled ? touchMetrics.cardPadding : 14)
+                .padding(.top, touchComfortEnabled ? touchMetrics.cardPadding : 14)
                 .padding(.bottom, 10)
 
             if !viewModel.history.isEmpty || !viewModel.historySearchText.isEmpty {
                 searchBar
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, touchComfortEnabled ? touchMetrics.cardPadding : 14)
                     .padding(.bottom, 10)
             }
 
             if viewModel.isEditingHistory && !viewModel.history.isEmpty {
                 editModeActionBar(items: items)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, touchComfortEnabled ? touchMetrics.cardPadding : 14)
                     .padding(.bottom, 10)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -71,8 +74,8 @@ struct UnitHistoryPopoverView: View {
 
             contentSection(items: items)
         }
-        .frame(width: 410)
-        .frame(maxHeight: 460)
+        .frame(width: touchComfortEnabled ? 448 : 410)
+        .frame(maxHeight: touchComfortEnabled ? 520 : 460)
         .background {
             if viewModel.isEditingHistory && !isSearchFocused && !items.isEmpty {
                 Button("Select All History") {
@@ -89,6 +92,11 @@ struct UnitHistoryPopoverView: View {
             if !isEditing {
                 lastSelectionAnchorID = nil
                 rowFrames.removeAll()
+                resetDragSelectionState()
+            }
+        }
+        .onChange(of: touchComfortEnabled) { _, isComfort in
+            if isComfort {
                 resetDragSelectionState()
             }
         }
@@ -149,32 +157,37 @@ struct UnitHistoryPopoverView: View {
             Spacer(minLength: 8)
 
             if !viewModel.history.isEmpty {
-                Button(viewModel.isEditingHistory ? "Done" : "Edit") {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        viewModel.isEditingHistory.toggle()
-                        if !viewModel.isEditingHistory {
-                            viewModel.deselectAllHistory()
+                HStack(spacing: touchMetrics.controlSpacing) {
+                    Button(viewModel.isEditingHistory ? "Done" : "Edit") {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            viewModel.isEditingHistory.toggle()
+                            if !viewModel.isEditingHistory {
+                                viewModel.deselectAllHistory()
+                            }
                         }
                     }
-                }
-                .font(PocketTypography.controlMedium)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                    .font(PocketTypography.controlMedium)
+                    .buttonStyle(.bordered)
+                    .controlSize(touchComfortEnabled ? .regular : .small)
+                    .frame(minHeight: touchMetrics.minHitTarget)
+                    .contentShape(Rectangle())
 
-                Button(action: onRequestClearAll) {
-                    Text("Clear")
-                        .font(PocketTypography.controlMedium)
-                        .foregroundStyle(isClearHovered ? Color.red : Color.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isClearHovered ? Color.red.opacity(colorScheme == .dark ? 0.16 : 0.10) : Color.clear)
-                        )
+                    Button(action: onRequestClearAll) {
+                        Text("Clear")
+                            .font(PocketTypography.controlMedium)
+                            .foregroundStyle(isClearHovered ? Color.red : Color.secondary)
+                            .padding(.horizontal, touchComfortEnabled ? 10 : 7)
+                            .padding(.vertical, touchComfortEnabled ? 6 : 3.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isClearHovered ? Color.red.opacity(colorScheme == .dark ? 0.16 : 0.10) : Color.clear)
+                            )
+                            .touchHitTarget()
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { isClearHovered = $0 }
+                    .help("Clear all conversion history")
                 }
-                .buttonStyle(.plain)
-                .onHover { isClearHovered = $0 }
-                .help("Clear all conversion history")
             }
         }
     }
@@ -197,16 +210,19 @@ struct UnitHistoryPopoverView: View {
                     viewModel.historySearchText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12.5))
+                        .font(.system(size: touchComfortEnabled ? 14 : 12.5))
                         .foregroundStyle(.secondary)
+                        .touchHitTarget()
                 }
                 .buttonStyle(.plain)
                 .help("Clear search")
                 .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6.5)
+        .padding(.leading, 9)
+        .padding(.trailing, viewModel.historySearchText.isEmpty ? 9 : 2)
+        .padding(.vertical, touchComfortEnabled ? 2 : 0)
+        .frame(minHeight: touchComfortEnabled ? touchMetrics.minHitTarget : 36)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(searchFieldFillColor)
@@ -222,7 +238,7 @@ struct UnitHistoryPopoverView: View {
     private func editModeActionBar(items: [ConversionRecord]) -> some View {
         let allSelected = !items.isEmpty && items.allSatisfy { viewModel.selectedHistoryIDs.contains($0.id) }
 
-        return HStack(spacing: 8) {
+        return HStack(spacing: touchMetrics.controlSpacing) {
             Button(allSelected ? "Deselect All" : "Select All") {
                 if allSelected {
                     let filteredIDs = Set(items.map(\.id))
@@ -233,22 +249,24 @@ struct UnitHistoryPopoverView: View {
             }
             .font(PocketTypography.meta)
             .buttonStyle(.bordered)
-            .controlSize(.small)
+            .controlSize(touchComfortEnabled ? .regular : .small)
+            .frame(minHeight: touchMetrics.minHitTarget)
+            .contentShape(Rectangle())
             .disabled(items.isEmpty)
 
-            Spacer(minLength: 8)
+            Spacer(minLength: touchMetrics.controlSpacing)
 
             Button(action: onRequestBulkDelete) {
                 HStack(spacing: 5) {
                     Image(systemName: "trash")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: touchComfortEnabled ? 12 : 10.5, weight: .semibold))
                     Text("Delete Selected (\(viewModel.selectedHistoryIDs.count))")
                         .font(PocketTypography.meta.weight(.semibold))
                         .monospacedDigit()
                 }
                 .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4.5)
+                .padding(.horizontal, touchComfortEnabled ? 12 : 10)
+                .padding(.vertical, touchComfortEnabled ? 8 : 4.5)
                 .background(
                     Capsule()
                         .fill(
@@ -257,12 +275,14 @@ struct UnitHistoryPopoverView: View {
                                 : Color.red
                         )
                 )
+                .frame(minHeight: touchMetrics.minHitTarget)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(viewModel.selectedHistoryIDs.isEmpty)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.vertical, touchComfortEnabled ? 5 : 3)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(colorScheme == .dark ? Color.white.opacity(0.045) : Color.black.opacity(0.028))
@@ -293,7 +313,7 @@ struct UnitHistoryPopoverView: View {
             )
         } else {
             ScrollView {
-                LazyVStack(spacing: 8) {
+                LazyVStack(spacing: touchComfortEnabled ? touchMetrics.controlSpacing : 8) {
                     ForEach(items) { item in
                         UnitHistoryRowCard(
                             item: item,
@@ -312,7 +332,7 @@ struct UnitHistoryPopoverView: View {
                             onDelete: { onRequestDelete(item) }
                         )
                         .background {
-                            if viewModel.isEditingHistory {
+                            if viewModel.isEditingHistory && !touchComfortEnabled {
                                 GeometryReader { proxy in
                                     Color.clear.preference(
                                         key: HistoryRowFramePreferenceKey.self,
@@ -323,15 +343,15 @@ struct UnitHistoryPopoverView: View {
                         }
                     }
                 }
-                .padding(12)
+                .padding(touchComfortEnabled ? touchMetrics.cardPadding : 12)
                 .contentShape(Rectangle())
                 .simultaneousGesture(
                     editDragSelectionGesture(items: items),
-                    isEnabled: viewModel.isEditingHistory
+                    isEnabled: viewModel.isEditingHistory && !touchComfortEnabled
                 )
                 .coordinateSpace(name: "unitHistoryListSpace")
                 .onPreferenceChange(HistoryRowFramePreferenceKey.self) { frames in
-                    guard viewModel.isEditingHistory else {
+                    guard viewModel.isEditingHistory && !touchComfortEnabled else {
                         if !rowFrames.isEmpty {
                             rowFrames = [:]
                         }
@@ -348,7 +368,7 @@ struct UnitHistoryPopoverView: View {
                     }
                 }
             }
-            .frame(maxHeight: 336)
+            .frame(maxHeight: touchComfortEnabled ? 380 : 336)
         }
     }
 
@@ -370,11 +390,24 @@ struct UnitHistoryPopoverView: View {
     }
 
     private func editDragSelectionGesture(items: [ConversionRecord]) -> some Gesture {
-        DragGesture(minimumDistance: 6, coordinateSpace: .named("unitHistoryListSpace"))
+        DragGesture(minimumDistance: 12, coordinateSpace: .named("unitHistoryListSpace"))
             .onChanged { value in
-                guard viewModel.isEditingHistory else { return }
+                guard viewModel.isEditingHistory, !touchComfortEnabled else { return }
 
                 if !isDragSelecting {
+                    guard !isDragIgnoredForScroll else { return }
+                    let dx = value.location.x - value.startLocation.x
+                    let dy = value.location.y - value.startLocation.y
+                    let distance = hypot(dx, dy)
+                    guard distance >= 12 else { return }
+
+                    // Require an intentional horizontal/diagonal drag before activating marquee
+                    // selection so vertical touch swipes never hijack ScrollView scrolling.
+                    guard abs(dx) >= abs(dy) * 0.55 else {
+                        isDragIgnoredForScroll = true
+                        return
+                    }
+
                     isSearchFocused = false
                     isDragSelecting = true
                     dragInitialSelection = viewModel.selectedHistoryIDs
@@ -414,6 +447,7 @@ struct UnitHistoryPopoverView: View {
 
     private func resetDragSelectionState() {
         isDragSelecting = false
+        isDragIgnoredForScroll = false
         dragInitialSelection = []
         dragTargetSelectState = true
     }
@@ -454,7 +488,9 @@ struct UnitHistoryPopoverView: View {
                 }
                 .font(PocketTypography.meta)
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(touchComfortEnabled ? .regular : .small)
+                .frame(minHeight: touchMetrics.minHitTarget)
+                .contentShape(Rectangle())
                 .padding(.top, 2)
             }
         }
@@ -496,6 +532,8 @@ private struct UnitHistoryRowCard: View {
     let onDelete: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.touchMetrics) private var touchMetrics
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
     @State private var isHovered: Bool = false
     @State private var copiedKind: CopyFeedbackKind?
     @State private var copyFeedbackTask: Task<Void, Never>?
@@ -504,9 +542,9 @@ private struct UnitHistoryRowCard: View {
         HStack(alignment: .center, spacing: 10) {
             if isEditing {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: touchComfortEnabled ? 20 : 16, weight: .medium))
                     .foregroundStyle(isSelected ? Color.accentColor : Color.secondary.opacity(0.75))
-                    .frame(width: 20)
+                    .frame(width: touchComfortEnabled ? 26 : 20)
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -516,8 +554,9 @@ private struct UnitHistoryRowCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9.5)
+        .padding(.horizontal, touchComfortEnabled ? 13 : 11)
+        .padding(.vertical, touchComfortEnabled ? 11 : 9.5)
+        .frame(minHeight: touchMetrics.listRowMinHeight)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(cardBackgroundColor)
@@ -631,24 +670,26 @@ private struct UnitHistoryRowCard: View {
             Spacer(minLength: 6)
 
             if !isEditing {
-                HStack(spacing: 3) {
-                    UnitHistoryIconButton(
-                        systemName: copiedKind == .value ? "checkmark" : "doc.on.doc",
-                        tint: copiedKind == .value ? .green : .secondary,
-                        hoverTint: copiedKind == .value ? .green : .primary,
-                        isDestructive: false,
-                        helpText: copiedKind == .value ? "Value copied" : "Copy result value",
-                        action: handleCopyValue
-                    )
+                HStack(spacing: touchMetrics.controlSpacing) {
+                    HStack(spacing: touchComfortEnabled ? 4 : 0) {
+                        UnitHistoryIconButton(
+                            systemName: copiedKind == .value ? "checkmark" : "doc.on.doc",
+                            tint: copiedKind == .value ? .green : .secondary,
+                            hoverTint: copiedKind == .value ? .green : .primary,
+                            isDestructive: false,
+                            helpText: copiedKind == .value ? "Value copied" : "Copy result value",
+                            action: handleCopyValue
+                        )
 
-                    UnitHistoryIconButton(
-                        systemName: copiedKind == .equation ? "checkmark" : "equal.square",
-                        tint: copiedKind == .equation ? .green : .secondary,
-                        hoverTint: copiedKind == .equation ? .green : .primary,
-                        isDestructive: false,
-                        helpText: copiedKind == .equation ? "Equation copied" : "Copy full equation",
-                        action: handleCopyEquation
-                    )
+                        UnitHistoryIconButton(
+                            systemName: copiedKind == .equation ? "checkmark" : "equal.square",
+                            tint: copiedKind == .equation ? .green : .secondary,
+                            hoverTint: copiedKind == .equation ? .green : .primary,
+                            isDestructive: false,
+                            helpText: copiedKind == .equation ? "Equation copied" : "Copy full equation",
+                            action: handleCopyEquation
+                        )
+                    }
 
                     UnitHistoryIconButton(
                         systemName: "trash",
@@ -659,6 +700,9 @@ private struct UnitHistoryRowCard: View {
                         action: onDelete
                     )
                 }
+                .touchHoverRevealed(isHovered: isHovered || copiedKind != nil, isSelected: isSelected)
+                .contentShape(Rectangle())
+                .onTapGesture {}
             }
         }
     }
@@ -726,19 +770,23 @@ private struct UnitHistoryIconButton: View {
     let action: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
     @State private var isHovered: Bool = false
 
     var body: some View {
+        let visualWidth: CGFloat = touchComfortEnabled ? 32 : 24
+        let visualHeight: CGFloat = touchComfortEnabled ? 30 : 22
+
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: touchComfortEnabled ? 13 : 11.5, weight: .medium))
                 .foregroundStyle(isHovered ? hoverTint : tint)
-                .frame(width: 24, height: 22)
+                .frame(width: visualWidth, height: visualHeight)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(hoverBackgroundColor)
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .touchHitTarget()
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }

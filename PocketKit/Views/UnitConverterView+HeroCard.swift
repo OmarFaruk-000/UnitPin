@@ -7,6 +7,9 @@ import AppKit
 import SwiftUI
 
 struct UnitConverterHeroCard: View {
+    @Environment(\.touchMetrics) private var touchMetrics
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+
     @Bindable var viewModel: UnitConverterViewModel
     let onCopyValue: (String, String) -> Void
     let onSaveToHistory: () -> Void
@@ -55,7 +58,7 @@ struct UnitConverterHeroCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: touchComfortEnabled ? max(touchMetrics.sectionSpacing, 20) : 18) {
             headerRow
             bidirectionalSplit
 
@@ -66,7 +69,7 @@ struct UnitConverterHeroCard: View {
             footerStrip
                 .padding(.top, 2)
         }
-        .padding(20)
+        .padding(touchComfortEnabled ? max(touchMetrics.cardPadding, 22) : 20)
         .background(
             AdaptiveCardBackground(),
             in: RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -122,14 +125,15 @@ struct UnitConverterHeroCard: View {
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 8) {
+            HStack(spacing: touchComfortEnabled ? touchMetrics.controlSpacing : 8) {
                 if viewModel.selectedCategory == .digitalStorage {
                     LiquidGlassSegmentedControl(
                         selection: $viewModel.digitalStorageMode,
                         items: DigitalStorageMode.allCases,
-                        controlSize: .regular,
+                        controlSize: touchComfortEnabled ? .large : .regular,
                         label: { $0.rawValue }
                     )
+                    .frame(minHeight: touchMetrics.minHitTarget)
                     .fixedSize()
                 }
 
@@ -146,19 +150,22 @@ struct UnitConverterHeroCard: View {
                         }
                         .pickerStyle(.menu)
                         .labelsHidden()
-                        .controlSize(.regular)
-                        .frame(width: 86)
+                        .controlSize(touchComfortEnabled ? .large : .regular)
+                        .frame(width: touchComfortEnabled ? 96 : 86)
+                        .frame(minHeight: touchMetrics.minHitTarget)
+                        .contentShape(Rectangle())
                     }
                 }
 
                 Button(action: onTogglePin) {
                     Image(systemName: viewModel.isCurrentPairPinned ? "star.fill" : "star")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: touchComfortEnabled ? 14.5 : 13, weight: .medium))
                         .foregroundStyle(viewModel.isCurrentPairPinned ? Color.orange : Color.secondary)
                         .frame(minWidth: 16)
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.regular)
+                .controlSize(touchComfortEnabled ? .large : .regular)
+                .touchToolbarButton()
                 .help(viewModel.isCurrentPairPinned ? "Unpin current pair" : "Pin current pair")
                 .accessibilityLabel(viewModel.isCurrentPairPinned ? "Unpin Pair" : "Pin Pair")
 
@@ -166,7 +173,9 @@ struct UnitConverterHeroCard: View {
                     Label("Save", systemImage: "bookmark")
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.regular)
+                .controlSize(touchComfortEnabled ? .large : .regular)
+                .frame(minHeight: touchMetrics.minHitTarget)
+                .contentShape(Rectangle())
                 .disabled(!canSaveToHistory)
                 .help("Save conversion to history")
             }
@@ -176,7 +185,7 @@ struct UnitConverterHeroCard: View {
     // MARK: - Bidirectional From ⇄ To Split
 
     private var bidirectionalSplit: some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: touchComfortEnabled ? 16 : 14) {
             sourcePanel
             swapButton
             targetPanel
@@ -184,7 +193,7 @@ struct UnitConverterHeroCard: View {
     }
 
     private var sourcePanel: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: touchComfortEnabled ? 8 : 4) {
             HStack(spacing: 8) {
                 Text("FROM")
                     .font(PocketTypography.meta)
@@ -197,11 +206,12 @@ struct UnitConverterHeroCard: View {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .controlSize(.regular)
-                .frame(maxWidth: 240, alignment: .trailing)
+                .controlSize(touchComfortEnabled ? .large : .regular)
+                .frame(maxWidth: 240, minHeight: touchMetrics.minHitTarget, alignment: .trailing)
+                .contentShape(Rectangle())
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: touchComfortEnabled ? 6 : 2) {
                 TextField("Enter value or math (e.g. 1920 / 2)", text: $fromText)
                     .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
                     .textFieldStyle(.plain)
@@ -211,8 +221,9 @@ struct UnitConverterHeroCard: View {
                         viewModel.clearSourceToZero()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 15))
+                            .font(.system(size: touchComfortEnabled ? 17 : 15))
                             .foregroundStyle(.secondary)
+                            .touchHitTarget()
                     }
                     .buttonStyle(.plain)
                     .help("Reset value to 0")
@@ -223,16 +234,18 @@ struct UnitConverterHeroCard: View {
                     onCopyValue(viewModel.fromValueString, viewModel.fromUnit.name)
                 } label: {
                     Image(systemName: "doc.on.doc")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.system(size: touchComfortEnabled ? 17 : 15, weight: .medium))
                         .foregroundStyle(.secondary)
+                        .touchHitTarget()
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.fromValueString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .help("Copy source value")
                 .accessibilityLabel("Copy source value")
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 14)
+            .padding(.leading, 14)
+            .padding(.trailing, 6)
+            .padding(.vertical, touchComfortEnabled ? 16 : 14)
             .background(
                 Color(nsColor: .textBackgroundColor),
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -247,6 +260,8 @@ struct UnitConverterHeroCard: View {
 
     private var swapButton: some View {
         let isDisabled = viewModel.fromUnitIndex == viewModel.toUnitIndex
+        let swapSize: CGFloat = touchComfortEnabled ? 48 : 42
+
         return Button {
             if let onSwapUnits {
                 onSwapUnits()
@@ -255,9 +270,9 @@ struct UnitConverterHeroCard: View {
             }
         } label: {
             Image(systemName: "arrow.left.arrow.right")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: touchComfortEnabled ? 17 : 15, weight: .semibold))
                 .foregroundStyle(isSwapHovered && !isDisabled ? Color.accentColor : Color.primary)
-                .frame(width: 42, height: 42)
+                .frame(width: swapSize, height: swapSize)
                 .background(
                     isSwapHovered && !isDisabled ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.06),
                     in: Circle()
@@ -271,6 +286,7 @@ struct UnitConverterHeroCard: View {
                             .stroke(AdaptiveBorderColor(), lineWidth: 1)
                     }
                 }
+                .touchHitTarget(minWidth: swapSize, minHeight: swapSize)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -283,11 +299,11 @@ struct UnitConverterHeroCard: View {
         }
         .help("Swap units (⌘⇧S)")
         .accessibilityLabel("Swap units")
-        .padding(.top, 30)
+        .padding(.top, touchComfortEnabled ? 52 : 40)
     }
 
     private var targetPanel: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: touchComfortEnabled ? 8 : 4) {
             HStack(spacing: 8) {
                 Text("TO")
                     .font(PocketTypography.meta)
@@ -300,11 +316,12 @@ struct UnitConverterHeroCard: View {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .controlSize(.regular)
-                .frame(maxWidth: 240, alignment: .trailing)
+                .controlSize(touchComfortEnabled ? .large : .regular)
+                .frame(maxWidth: 240, minHeight: touchMetrics.minHitTarget, alignment: .trailing)
+                .contentShape(Rectangle())
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: touchComfortEnabled ? 6 : 2) {
                 TextField("Result", text: $toText)
                     .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
                     .textFieldStyle(.plain)
@@ -313,16 +330,18 @@ struct UnitConverterHeroCard: View {
                     onCopyValue(viewModel.toValueString, viewModel.toUnit.name)
                 } label: {
                     Image(systemName: "doc.on.doc")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.system(size: touchComfortEnabled ? 17 : 15, weight: .medium))
                         .foregroundStyle(Color.accentColor)
+                        .touchHitTarget()
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.toValueString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .help("Copy converted value")
                 .accessibilityLabel("Copy converted value")
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 14)
+            .padding(.leading, 14)
+            .padding(.trailing, 6)
+            .padding(.vertical, touchComfortEnabled ? 16 : 14)
             .background {
                 ZStack {
                     Color(nsColor: .textBackgroundColor)
@@ -393,57 +412,89 @@ struct UnitConverterHeroCard: View {
         compound: CompoundMeasurement?,
         fixedWidth: Bool
     ) -> some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "function")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(AdaptiveSecondaryText())
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: touchMetrics.controlSpacing) {
+                formulaCopyPill(formula: formula, fixedWidth: fixedWidth)
 
-                Text("\(formula.equivalence) • \(formula.formula)")
-                    .font(PocketTypography.monoMeta)
-                    .foregroundStyle(AdaptiveSecondaryText())
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(
-                Color.primary.opacity(0.05),
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
-            .fixedSize(horizontal: fixedWidth, vertical: false)
-
-            if let compound {
-                Button {
-                    onCopyValue(compound.formatted, compound.label)
-                } label: {
-                    HStack(spacing: 5) {
-                        Text("\(compound.label): \(compound.formatted)")
-                            .font(PocketTypography.monoMeta)
-                            .lineLimit(1)
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 10, weight: .medium))
-                    }
-                    .foregroundStyle(Color.accentColor)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(
-                        Color.accentColor.opacity(0.10),
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(Color.accentColor.opacity(0.28), lineWidth: 0.75)
-                    )
+                if let compound {
+                    compoundCopyChip(compound: compound, fixedWidth: fixedWidth)
                 }
-                .buttonStyle(.plain)
-                .help("Copy \(compound.label)")
-                .fixedSize(horizontal: fixedWidth, vertical: false)
+            }
+
+            VStack(alignment: .leading, spacing: touchMetrics.controlSpacing) {
+                formulaCopyPill(formula: formula, fixedWidth: false)
+
+                if let compound {
+                    compoundCopyChip(compound: compound, fixedWidth: false)
+                }
             }
         }
     }
 
+    private func formulaCopyPill(formula: UnitFormulaInfo, fixedWidth: Bool) -> some View {
+        let formulaText = "\(formula.equivalence) • \(formula.formula)"
+        return Button {
+            onCopyValue(formulaText, "formula")
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "function")
+                    .font(.system(size: touchComfortEnabled ? 12 : 11, weight: .semibold))
+                    .foregroundStyle(AdaptiveSecondaryText())
+
+                Text(formulaText)
+                    .font(PocketTypography.monoMeta)
+                    .foregroundStyle(AdaptiveSecondaryText())
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, touchComfortEnabled ? 12 : 9)
+            .padding(.vertical, touchComfortEnabled ? 8 : 5)
+            .frame(minHeight: touchComfortEnabled ? touchMetrics.minHitTarget : nil)
+            .background(
+                Color.primary.opacity(0.05),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .frame(minHeight: touchMetrics.minHitTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Copy conversion formula")
+        .accessibilityLabel("Copy conversion formula")
+        .fixedSize(horizontal: fixedWidth, vertical: false)
+    }
+
+    private func compoundCopyChip(compound: CompoundMeasurement, fixedWidth: Bool) -> some View {
+        Button {
+            onCopyValue(compound.formatted, compound.label)
+        } label: {
+            HStack(spacing: 5) {
+                Text("\(compound.label): \(compound.formatted)")
+                    .font(PocketTypography.monoMeta)
+                    .lineLimit(1)
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: touchComfortEnabled ? 11.5 : 10, weight: .medium))
+            }
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, touchComfortEnabled ? 12 : 9)
+            .padding(.vertical, touchComfortEnabled ? 8 : 5)
+            .frame(minHeight: touchComfortEnabled ? touchMetrics.minHitTarget : nil)
+            .background(
+                Color.accentColor.opacity(0.10),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(Color.accentColor.opacity(0.28), lineWidth: 0.75)
+            )
+            .frame(minHeight: touchMetrics.minHitTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Copy \(compound.label)")
+        .fixedSize(horizontal: fixedWidth, vertical: false)
+    }
+
     private var precisionControl: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: touchComfortEnabled ? touchMetrics.controlSpacing : 6) {
             Text("Precision")
                 .font(PocketTypography.fieldLabel)
                 .foregroundStyle(.secondary)
@@ -451,9 +502,10 @@ struct UnitConverterHeroCard: View {
             LiquidGlassSegmentedControl(
                 selection: precisionBinding,
                 items: DecimalPrecisionOption.allCases,
-                controlSize: .regular,
+                controlSize: touchComfortEnabled ? .large : .regular,
                 label: { $0.label }
             )
+            .frame(minHeight: touchMetrics.minHitTarget)
             .fixedSize()
         }
     }

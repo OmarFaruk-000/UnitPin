@@ -10,6 +10,26 @@ import SwiftUI
 
 @main
 struct PocketKitApp: App {
+    @AppStorage(TouchErgonomics.storageKey) private var touchComfortEnabled = false
+    @StateObject private var touchscreenCapability = TouchscreenCapabilityMonitor()
+
+    private var effectiveTouchComfortEnabled: Bool {
+        TouchErgonomics.resolveEffectiveTouchComfort(
+            userPreference: touchComfortEnabled,
+            isTouchscreenSupported: touchscreenCapability.isTouchscreenSupported
+        )
+    }
+
+    private var gatedTouchComfortBinding: Binding<Bool> {
+        Binding(
+            get: { effectiveTouchComfortEnabled },
+            set: { newValue in
+                guard touchscreenCapability.isTouchscreenSupported else { return }
+                touchComfortEnabled = newValue
+            }
+        )
+    }
+
     init() {
         Task.detached(priority: .utility) {
             QRCodeService.cleanupTemporaryShareFiles()
@@ -19,6 +39,8 @@ struct PocketKitApp: App {
     var body: some Scene {
         WindowGroup(id: PocketKitNavigation.mainWindowID) {
             ContentView()
+                .environment(\.touchComfortEnabled, effectiveTouchComfortEnabled)
+                .environment(\.isTouchscreenHardwareSupported, touchscreenCapability.isTouchscreenSupported)
                 .frame(
                     minWidth: PocketKitNavigation.mainWindowMinSize.width,
                     minHeight: PocketKitNavigation.mainWindowMinSize.height
@@ -29,6 +51,10 @@ struct PocketKitApp: App {
                 AboutPocketKitCommandButton()
             }
             SidebarCommands()
+            TouchErgonomicsCommands(
+                touchComfortEnabled: gatedTouchComfortBinding,
+                isTouchscreenSupported: touchscreenCapability.isTouchscreenSupported
+            )
             QRStudioCommands()
             UnitConverterCommands()
             DeveloperToolsCommands()
@@ -52,8 +78,63 @@ struct PocketKitApp: App {
 
         MenuBarExtra("PocketKit", systemImage: "wrench.and.screwdriver") {
             MenuBarQuickAccessView()
+                .environment(\.touchComfortEnabled, effectiveTouchComfortEnabled)
+                .environment(\.isTouchscreenHardwareSupported, touchscreenCapability.isTouchscreenSupported)
         }
         .menuBarExtraStyle(.window)
+
+        Settings {
+            PocketKitSettingsView(
+                touchComfortEnabled: gatedTouchComfortBinding,
+                isTouchscreenSupported: touchscreenCapability.isTouchscreenSupported
+            )
+            .environment(\.touchComfortEnabled, effectiveTouchComfortEnabled)
+            .environment(\.isTouchscreenHardwareSupported, touchscreenCapability.isTouchscreenSupported)
+        }
+    }
+}
+
+private struct TouchErgonomicsCommands: Commands {
+    @Binding var touchComfortEnabled: Bool
+    let isTouchscreenSupported: Bool
+
+    var body: some Commands {
+        CommandGroup(after: .toolbar) {
+            Divider()
+            Toggle("Touch Comfort Spacing", isOn: $touchComfortEnabled)
+                .disabled(!isTouchscreenSupported)
+        }
+    }
+}
+
+private struct PocketKitSettingsView: View {
+    @Binding var touchComfortEnabled: Bool
+    let isTouchscreenSupported: Bool
+
+    var body: some View {
+        Form {
+            Section("Interaction") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle("Touch Comfort Spacing", isOn: $touchComfortEnabled)
+                        .disabled(!isTouchscreenSupported)
+
+                    Text(helperCopy)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 440, height: 176)
+    }
+
+    private var helperCopy: String {
+        if isTouchscreenSupported {
+            return "Invisible fingertip hit targets and hover-free actions are always active. Turn on Touch Comfort Spacing for visibly roomier rows and spacing during direct touchscreen use."
+        }
+        return "Requires a Mac with a touchscreen display. Invisible fingertip hit zones and hover-free actions remain active automatically."
     }
 }
 

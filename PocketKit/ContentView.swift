@@ -177,6 +177,9 @@ private final class HostingWindowReaderNSView: NSView {
 }
 
 struct ContentView: View {
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+    @Environment(\.touchMetrics) private var touchMetrics
+
     @State private var selectedDestination: SidebarDestination = .tool(.qrCode)
     @State private var commandTarget: ToolSection?
     @State private var hostingWindowRef = WeakHostingWindowRef()
@@ -436,14 +439,14 @@ struct ContentView: View {
     @ViewBuilder
     private func SidebarContent() -> some View {
         ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: touchComfortEnabled ? 6 : 4) {
                 Text("UTILITIES")
                     .font(PocketTypography.meta.weight(.semibold))
                     .tracking(0.5)
                     .foregroundColor(.secondary)
                     .padding(.horizontal, 12)
-                    .padding(.top, 6)
-                    .padding(.bottom, 5)
+                    .padding(.top, touchComfortEnabled ? 10 : 6)
+                    .padding(.bottom, touchComfortEnabled ? 6 : 5)
 
                 qrStudioSection
 
@@ -453,7 +456,7 @@ struct ContentView: View {
 
                 if !qrViewModel.folders.isEmpty {
                     foldersSidebarSection
-                        .padding(.top, 12)
+                        .padding(.top, touchMetrics.sectionSpacing)
                 }
             }
             .padding(.bottom, 16)
@@ -465,34 +468,15 @@ struct ContentView: View {
 
     @ViewBuilder
     private var foldersSidebarSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button {
+        VStack(alignment: .leading, spacing: touchComfortEnabled ? 6 : 4) {
+            FoldersSectionHeaderButton(isExpanded: isFoldersExpanded) {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     isFoldersExpanded.toggle()
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Text("FOLDERS")
-                        .font(PocketTypography.meta.weight(.semibold))
-                        .tracking(0.5)
-                        .foregroundColor(.secondary)
-
-                    Spacer(minLength: 4)
-
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(.secondary.opacity(0.75))
-                        .rotationEffect(.degrees(isFoldersExpanded ? 90 : 0))
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isFoldersExpanded ? "Collapse Folders" : "Expand Folders")
 
             if isFoldersExpanded {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: touchComfortEnabled ? 4 : 2) {
                     ForEach(qrViewModel.folders) { folder in
                         FolderSidebarRowView(
                             folder: folder,
@@ -535,7 +519,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var qrStudioSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: touchComfortEnabled ? 6 : 4) {
             QRStudioTopLevelRow(
                 isExpanded: isQRStudioExpanded,
                 isSelected: selectedTool == .qrCode && !isQRStudioExpanded,
@@ -556,7 +540,7 @@ struct ContentView: View {
             )
 
             if isQRStudioExpanded {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: touchComfortEnabled ? 4 : 2) {
                     ForEach(QRType.sidebarTemplates) { template in
                         QRTemplateRowView(
                             template: template,
@@ -578,7 +562,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var unitConverterSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: touchComfortEnabled ? 6 : 4) {
             UnitConverterTopLevelRow(
                 isExpanded: isUnitConverterExpanded,
                 isSelected: selectedTool == .unitConverter && !isUnitConverterExpanded,
@@ -599,12 +583,12 @@ struct ContentView: View {
             )
 
             if isUnitConverterExpanded {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: touchComfortEnabled ? 4 : 2) {
                     ForEach(ConversionCategoryGroup.allCases) { group in
                         let isGroupExpanded = expandedUnitGroups.contains(group)
                         let categories = Self.categoriesByGroup[group] ?? []
 
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: touchComfortEnabled ? 4 : 2) {
                             UnitCategoryGroupRowView(
                                 group: group,
                                 icon: unitGroupIcon(for: group),
@@ -626,7 +610,7 @@ struct ContentView: View {
                             )
 
                             if isGroupExpanded {
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: touchComfortEnabled ? 4 : 2) {
                                     ForEach(categories) { category in
                                         UnitCategoryRowView(
                                             category: category,
@@ -675,7 +659,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var developerToolsSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: touchComfortEnabled ? 6 : 4) {
             DevToolsTopLevelRow(
                 isExpanded: isDevToolsExpanded,
                 isSelected: selectedTool == .textTools && !isDevToolsExpanded,
@@ -696,7 +680,7 @@ struct ContentView: View {
             )
 
             if isDevToolsExpanded {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: touchComfortEnabled ? 4 : 2) {
                     if !devToolsViewModel.pinnedTools.isEmpty {
                         pinnedDevToolsSidebarSubgroup
                     }
@@ -712,7 +696,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var pinnedDevToolsSidebarSubgroup: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: touchComfortEnabled ? 4 : 2) {
             HStack(spacing: 5) {
                 Image(systemName: "star.fill")
                     .font(.system(size: 9.5, weight: .semibold))
@@ -725,10 +709,10 @@ struct ContentView: View {
             }
             .padding(.leading, 18)
             .padding(.trailing, 8)
-            .padding(.top, 4)
-            .padding(.bottom, 2)
+            .padding(.top, touchComfortEnabled ? 8 : 4)
+            .padding(.bottom, touchComfortEnabled ? 4 : 2)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: touchComfortEnabled ? 4 : 2) {
                 ForEach(devToolsViewModel.pinnedTools) { tool in
                     DevToolItemRowView(
                         tool: tool,
@@ -753,7 +737,7 @@ struct ContentView: View {
         let isGroupExpanded = expandedDevToolGroups.contains(group)
         let tools = DeveloperTool.tools(in: group)
 
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: touchComfortEnabled ? 4 : 2) {
             DevToolGroupRowView(
                 group: group,
                 isExpanded: isGroupExpanded,
@@ -774,7 +758,7 @@ struct ContentView: View {
             )
 
             if isGroupExpanded {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: touchComfortEnabled ? 4 : 2) {
                     ForEach(tools) { tool in
                         DevToolItemRowView(
                             tool: tool,
@@ -864,6 +848,39 @@ struct ContentView: View {
 
 // MARK: - Saved Folder Sidebar Row
 
+private struct FoldersSectionHeaderButton: View {
+    let isExpanded: Bool
+    let onToggle: () -> Void
+
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: onToggle) {
+            HStack(spacing: 4) {
+                Text("FOLDERS")
+                    .font(PocketTypography.meta.weight(.semibold))
+                    .tracking(0.5)
+                    .foregroundColor(.secondary)
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .touchHoverRevealed(isHovered: isHovered, isSelected: isExpanded)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, touchComfortEnabled ? 6 : 4)
+            .touchSidebarRow()
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel(isExpanded ? "Collapse Folders" : "Expand Folders")
+    }
+}
+
 private struct SidebarFolderRenameConflict: Identifiable {
     let id = UUID()
     let sourceFolder: QRFolder
@@ -878,11 +895,13 @@ private struct FolderSidebarRowView: View {
     let onRename: () -> Void
     let onDelete: () -> Void
 
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+    @Environment(\.touchMetrics) private var touchMetrics
     @State private var isHovered: Bool = false
 
     var body: some View {
         Button(action: onSelect) {
-            HStack(spacing: 8) {
+            HStack(spacing: touchMetrics.controlSpacing) {
                 Image(systemName: "folder")
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundColor(isSelected ? .white : .secondary)
@@ -905,9 +924,9 @@ private struct FolderSidebarRowView: View {
                             .fill(isSelected ? Color.white.opacity(0.20) : Color.primary.opacity(0.07))
                     )
             }
-            .contentShape(Rectangle())
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.vertical, touchComfortEnabled ? 6 : 4)
+            .touchSidebarRow()
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear))
@@ -943,8 +962,14 @@ struct QRStudioTopLevelRow: View {
     let isSelected: Bool
     let onChevron: () -> Void
     let onActivate: () -> Void
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+    @Environment(\.touchMetrics) private var touchMetrics
     @State private var isHovered = false
     @State private var isChevronHovered = false
+
+    private var chevronWidth: CGFloat {
+        touchComfortEnabled ? 36 : 28
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -953,11 +978,12 @@ struct QRStudioTopLevelRow: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .frame(width: 24, height: 24)
+                    .frame(width: chevronWidth, height: touchMetrics.sidebarRowMinHeight)
                     .contentShape(Rectangle())
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(isChevronHovered ? Color.primary.opacity(0.08) : Color.clear)
+                            .padding(.vertical, 3)
                     )
             }
             .buttonStyle(.plain)
@@ -965,7 +991,7 @@ struct QRStudioTopLevelRow: View {
             .accessibilityLabel(isExpanded ? "Collapse QR Code Studio" : "Expand QR Code Studio")
 
             Button(action: onActivate) {
-                HStack(spacing: 10) {
+                HStack(spacing: touchComfortEnabled ? touchMetrics.controlSpacing : 10) {
                     Image(systemName: ToolSection.qrCode.icon)
                         .font(.system(size: 14))
                     Text(ToolSection.qrCode.rawValue)
@@ -974,11 +1000,13 @@ struct QRStudioTopLevelRow: View {
                         .minimumScaleFactor(0.9)
                     Spacer()
                 }
-                .contentShape(Rectangle())
-            }.buttonStyle(.plain)
+                .padding(.trailing, 8)
+                .touchSidebarRow()
+            }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 2)
-        .padding(.vertical, 5)
+        .padding(.vertical, 2)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
         .foregroundColor(isSelected ? .white : .primary)
         .onHover { isHovered = $0 }
@@ -990,11 +1018,13 @@ struct QRTemplateRowView: View {
     let template: QRType
     let isSelected: Bool
     let onSelect: () -> Void
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+    @Environment(\.touchMetrics) private var touchMetrics
     @State private var isHovered = false
 
     var body: some View {
         Button(action: onSelect) {
-            HStack(spacing: 8) {
+            HStack(spacing: touchMetrics.controlSpacing) {
                 Image(systemName: template.sidebarIcon)
                     .font(.system(size: 13))
                     .frame(width: 18, alignment: .center)
@@ -1004,10 +1034,10 @@ struct QRTemplateRowView: View {
                     .minimumScaleFactor(0.88)
                 Spacer()
             }
-            .contentShape(Rectangle())
             .padding(.leading, 28)
             .padding(.trailing, 8)
-            .padding(.vertical, 6)
+            .padding(.vertical, touchComfortEnabled ? 6 : 4)
+            .touchSidebarRow()
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear))
@@ -1027,8 +1057,14 @@ private struct UnitConverterTopLevelRow: View {
     let isSelected: Bool
     let onChevron: () -> Void
     let onActivate: () -> Void
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+    @Environment(\.touchMetrics) private var touchMetrics
     @State private var isHovered = false
     @State private var isChevronHovered = false
+
+    private var chevronWidth: CGFloat {
+        touchComfortEnabled ? 36 : 28
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -1037,11 +1073,12 @@ private struct UnitConverterTopLevelRow: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .frame(width: 24, height: 24)
+                    .frame(width: chevronWidth, height: touchMetrics.sidebarRowMinHeight)
                     .contentShape(Rectangle())
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(isChevronHovered ? Color.primary.opacity(0.08) : Color.clear)
+                            .padding(.vertical, 3)
                     )
             }
             .buttonStyle(.plain)
@@ -1049,7 +1086,7 @@ private struct UnitConverterTopLevelRow: View {
             .accessibilityLabel(isExpanded ? "Collapse Unit Converter" : "Expand Unit Converter")
 
             Button(action: onActivate) {
-                HStack(spacing: 10) {
+                HStack(spacing: touchComfortEnabled ? touchMetrics.controlSpacing : 10) {
                     Image(systemName: ToolSection.unitConverter.icon)
                         .font(.system(size: 14))
                     Text(ToolSection.unitConverter.rawValue)
@@ -1058,12 +1095,13 @@ private struct UnitConverterTopLevelRow: View {
                         .minimumScaleFactor(0.9)
                     Spacer()
                 }
-                .contentShape(Rectangle())
+                .padding(.trailing, 8)
+                .touchSidebarRow()
             }
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 2)
-        .padding(.vertical, 5)
+        .padding(.vertical, 2)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear))
@@ -1081,8 +1119,14 @@ private struct UnitCategoryGroupRowView: View {
     let isSelected: Bool
     let onChevron: () -> Void
     let onSelect: () -> Void
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+    @Environment(\.touchMetrics) private var touchMetrics
     @State private var isHovered = false
     @State private var isChevronHovered = false
+
+    private var chevronWidth: CGFloat {
+        touchComfortEnabled ? 36 : 28
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -1091,11 +1135,12 @@ private struct UnitCategoryGroupRowView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .frame(width: 24, height: 24)
+                    .frame(width: chevronWidth, height: touchMetrics.sidebarRowMinHeight)
                     .contentShape(Rectangle())
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(isChevronHovered ? Color.primary.opacity(0.08) : Color.clear)
+                            .padding(.vertical, 3)
                     )
             }
             .buttonStyle(.plain)
@@ -1103,7 +1148,7 @@ private struct UnitCategoryGroupRowView: View {
             .accessibilityLabel(isExpanded ? "Collapse \(group.rawValue)" : "Expand \(group.rawValue)")
 
             Button(action: onSelect) {
-                HStack(spacing: 8) {
+                HStack(spacing: touchMetrics.controlSpacing) {
                     Image(systemName: icon)
                         .font(.system(size: 12.5))
                         .foregroundColor(isSelected ? .white : .secondary)
@@ -1114,13 +1159,13 @@ private struct UnitCategoryGroupRowView: View {
                         .minimumScaleFactor(0.88)
                     Spacer()
                 }
-                .contentShape(Rectangle())
+                .touchSidebarRow()
             }
             .buttonStyle(.plain)
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
-        .padding(.vertical, 5)
+        .padding(.vertical, 2)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear))
@@ -1137,11 +1182,13 @@ private struct UnitCategoryRowView: View {
     let category: ConversionCategory
     let isSelected: Bool
     let onSelect: () -> Void
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+    @Environment(\.touchMetrics) private var touchMetrics
     @State private var isHovered = false
 
     var body: some View {
         Button(action: onSelect) {
-            HStack(spacing: 8) {
+            HStack(spacing: touchMetrics.controlSpacing) {
                 Image(systemName: category.icon)
                     .font(.system(size: 12.5))
                     .foregroundColor(isSelected ? .primary : .secondary)
@@ -1152,9 +1199,9 @@ private struct UnitCategoryRowView: View {
                     .minimumScaleFactor(0.88)
                 Spacer()
             }
-            .contentShape(Rectangle())
             .padding(.horizontal, 10)
-            .padding(.vertical, 5.5)
+            .padding(.vertical, touchComfortEnabled ? 6 : 4)
+            .touchSidebarRow()
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(
@@ -1178,8 +1225,14 @@ struct DevToolsTopLevelRow: View {
     let isSelected: Bool
     let onChevron: () -> Void
     let onActivate: () -> Void
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+    @Environment(\.touchMetrics) private var touchMetrics
     @State private var isHovered = false
     @State private var isChevronHovered = false
+
+    private var chevronWidth: CGFloat {
+        touchComfortEnabled ? 36 : 28
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -1188,11 +1241,12 @@ struct DevToolsTopLevelRow: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .frame(width: 24, height: 24)
+                    .frame(width: chevronWidth, height: touchMetrics.sidebarRowMinHeight)
                     .contentShape(Rectangle())
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(isChevronHovered ? Color.primary.opacity(0.08) : Color.clear)
+                            .padding(.vertical, 3)
                     )
             }
             .buttonStyle(.plain)
@@ -1200,7 +1254,7 @@ struct DevToolsTopLevelRow: View {
             .accessibilityLabel(isExpanded ? "Collapse Developer Tools" : "Expand Developer Tools")
 
             Button(action: onActivate) {
-                HStack(spacing: 10) {
+                HStack(spacing: touchComfortEnabled ? touchMetrics.controlSpacing : 10) {
                     Image(systemName: ToolSection.textTools.icon)
                         .font(.system(size: 14))
                     Text(ToolSection.textTools.rawValue)
@@ -1209,11 +1263,13 @@ struct DevToolsTopLevelRow: View {
                         .minimumScaleFactor(0.9)
                     Spacer()
                 }
-                .contentShape(Rectangle())
-            }.buttonStyle(.plain)
+                .padding(.trailing, 8)
+                .touchSidebarRow()
+            }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 2)
-        .padding(.vertical, 5)
+        .padding(.vertical, 2)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
         .foregroundColor(isSelected ? .white : .primary)
         .onHover { isHovered = $0 }
@@ -1227,8 +1283,14 @@ private struct DevToolGroupRowView: View {
     let isSelected: Bool
     let onChevron: () -> Void
     let onSelect: () -> Void
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+    @Environment(\.touchMetrics) private var touchMetrics
     @State private var isHovered = false
     @State private var isChevronHovered = false
+
+    private var chevronWidth: CGFloat {
+        touchComfortEnabled ? 36 : 28
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -1237,11 +1299,12 @@ private struct DevToolGroupRowView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .frame(width: 24, height: 24)
+                    .frame(width: chevronWidth, height: touchMetrics.sidebarRowMinHeight)
                     .contentShape(Rectangle())
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(isChevronHovered ? Color.primary.opacity(0.08) : Color.clear)
+                            .padding(.vertical, 3)
                     )
             }
             .buttonStyle(.plain)
@@ -1249,7 +1312,7 @@ private struct DevToolGroupRowView: View {
             .accessibilityLabel(isExpanded ? "Collapse \(group.rawValue)" : "Expand \(group.rawValue)")
 
             Button(action: onSelect) {
-                HStack(spacing: 8) {
+                HStack(spacing: touchMetrics.controlSpacing) {
                     Image(systemName: group.icon)
                         .font(.system(size: 12.5))
                         .foregroundColor(isSelected ? .white : .secondary)
@@ -1260,13 +1323,13 @@ private struct DevToolGroupRowView: View {
                         .minimumScaleFactor(0.88)
                     Spacer()
                 }
-                .contentShape(Rectangle())
+                .touchSidebarRow()
             }
             .buttonStyle(.plain)
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
-        .padding(.vertical, 5)
+        .padding(.vertical, 2)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear))
@@ -1284,11 +1347,13 @@ private struct DevToolItemRowView: View {
     let isPinned: Bool
     let isSelected: Bool
     let onSelect: () -> Void
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+    @Environment(\.touchMetrics) private var touchMetrics
     @State private var isHovered = false
 
     var body: some View {
         Button(action: onSelect) {
-            HStack(spacing: 8) {
+            HStack(spacing: touchMetrics.controlSpacing) {
                 Image(systemName: tool.icon)
                     .font(.system(size: 12.5))
                     .foregroundColor(isSelected ? .primary : .secondary)
@@ -1304,9 +1369,9 @@ private struct DevToolItemRowView: View {
                         .foregroundColor(.orange.opacity(0.85))
                 }
             }
-            .contentShape(Rectangle())
             .padding(.horizontal, 10)
-            .padding(.vertical, 5.5)
+            .padding(.vertical, touchComfortEnabled ? 6 : 4)
+            .touchSidebarRow()
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(
