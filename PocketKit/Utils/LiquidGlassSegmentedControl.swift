@@ -8,9 +8,19 @@ struct LiquidGlassSegmentedControl<Item: Hashable & Identifiable>: View {
     @Binding var selection: Item
     let items: [Item]
     var controlSize: ControlSize = .large
+    var accessibilityLabel: String? = nil
     let label: (Item) -> String
 
     var body: some View {
+        if let accessibilityLabel, !accessibilityLabel.isEmpty {
+            baseControl
+                .accessibilityLabel(accessibilityLabel)
+        } else {
+            baseControl
+        }
+    }
+
+    private var baseControl: some View {
         picker
             .labelsHidden()
             .controlSize(controlSize)

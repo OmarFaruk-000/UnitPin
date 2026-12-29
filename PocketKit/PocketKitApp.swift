@@ -11,13 +11,18 @@ import SwiftUI
 @main
 struct PocketKitApp: App {
     init() {
-        QRCodeService.cleanupTemporaryShareFiles()
+        Task.detached(priority: .utility) {
+            QRCodeService.cleanupTemporaryShareFiles()
+        }
     }
 
     var body: some Scene {
-        WindowGroup(id: "main") {
+        WindowGroup(id: PocketKitNavigation.mainWindowID) {
             ContentView()
-                .frame(minWidth: 1040, minHeight: 730)
+                .frame(
+                    minWidth: PocketKitNavigation.mainWindowMinSize.width,
+                    minHeight: PocketKitNavigation.mainWindowMinSize.height
+                )
         }
         .commands {
             CommandGroup(replacing: .appInfo) {
@@ -27,17 +32,7 @@ struct PocketKitApp: App {
             QRStudioCommands()
             UnitConverterCommands()
             DeveloperToolsCommands()
-            CommandMenu("Tools") {
-                Button("QR Code Studio") {
-                    postToolNavigation(.qrCode)
-                }.keyboardShortcut("1", modifiers: .command)
-                Button("Smart Unit Converter") {
-                    postToolNavigation(.unitConverter)
-                }.keyboardShortcut("2", modifiers: .command)
-                Button("Developer Tools") {
-                    postToolNavigation(.textTools)
-                }.keyboardShortcut("3", modifiers: .command)
-            }
+            ToolsMenuCommands()
         }
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unified(showsTitle: false))
@@ -60,14 +55,69 @@ struct PocketKitApp: App {
         }
         .menuBarExtraStyle(.window)
     }
+}
 
-    private func postToolNavigation(_ tool: ToolSection) {
+private struct ToolsMenuCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandMenu("Tools") {
+            Button("QR Code Studio") {
+                navigateToTool(.qrCode)
+            }
+            .keyboardShortcut("1", modifiers: .command)
+
+            Button("Smart Unit Converter") {
+                navigateToTool(.unitConverter)
+            }
+            .keyboardShortcut("2", modifiers: .command)
+
+            Button("Developer Tools") {
+                navigateToTool(.textTools)
+            }
+            .keyboardShortcut("3", modifiers: .command)
+        }
+    }
+
+    @MainActor
+    private func navigateToTool(_ tool: ToolSection) {
         let activeWindow = NSApp.keyWindow ?? NSApp.mainWindow
-        NotificationCenter.default.post(
-            name: Notification.Name("NavigateToTool"),
-            object: activeWindow,
-            userInfo: ["tool": tool]
-        )
+        if let resolvedMainWindow = MainWindowRegistry.resolveOwningMainWindow(for: activeWindow) {
+            if resolvedMainWindow.isMiniaturized {
+                resolvedMainWindow.deminiaturize(nil)
+            }
+            if let activeWindow {
+                if !isWindow(activeWindow, ownedBy: resolvedMainWindow) {
+                    resolvedMainWindow.makeKeyAndOrderFront(nil)
+                }
+            } else {
+                resolvedMainWindow.makeKeyAndOrderFront(nil)
+            }
+            NotificationCenter.default.post(
+                name: PocketKitNavigation.navigateToToolNotification,
+                object: resolvedMainWindow,
+                userInfo: [PocketKitNavigation.toolUserInfoKey: tool]
+            )
+        } else {
+            PendingWindowNavigationStore.enqueue(tool: tool)
+            openWindow(id: PocketKitNavigation.mainWindowID)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    @MainActor
+    private func isWindow(_ window: NSWindow, ownedBy mainWindow: NSWindow) -> Bool {
+        var current: NSWindow? = window
+        var visited = Set<ObjectIdentifier>()
+        while let candidate = current {
+            let id = ObjectIdentifier(candidate)
+            guard visited.insert(id).inserted else { break }
+            if candidate === mainWindow {
+                return true
+            }
+            current = candidate.sheetParent ?? candidate.parent
+        }
+        return false
     }
 }
 
@@ -75,14 +125,6 @@ private struct QRStudioCommands: Commands {
     @FocusedValue(\.qrStudioCommandTarget) private var target
     @FocusedValue(\.unitConverterCommandTarget) private var unitTarget
     @FocusedValue(\.developerToolsCommandTarget) private var devToolsTarget
-
-    private var canExportOrPrint: Bool {
-        target?.canExportOrPrint ?? false
-    }
-
-    private var canResetVisualStyle: Bool {
-        target?.canResetVisualStyle ?? false
-    }
 
     var body: some Commands {
         CommandGroup(after: .saveItem) {
@@ -92,35 +134,54 @@ private struct QRStudioCommands: Commands {
                 }
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(!unitTarget.canSave)
-            } else {
+            } else if let target {
                 Button("Save QR as PNG...") {
-                    target?.savePNG()
+                    target.savePNG()
                 }
                 .keyboardShortcut("s", modifiers: .command)
-                .disabled(!canExportOrPrint)
+                .disabled(!target.canExportOrPrint)
 
                 Button("Save QR Style Preset...") {
-                    target?.viewModel?.presentSavePresetSheet()
+                    target.viewModel?.presentSavePresetSheet()
                 }
                 .keyboardShortcut("s", modifiers: [.command, .option])
-                .disabled(target == nil)
+                .disabled(target.viewModel == nil)
 
                 Divider()
 
                 Button("Batch Export QR Codes...") {
-                    target?.viewModel?.presentBatchExportSheet()
+                    target.viewModel?.presentBatchExportSheet()
                 }
                 .keyboardShortcut("b", modifiers: [.command, .shift])
-                .disabled(target?.viewModel == nil)
+                .disabled(target.viewModel == nil)
+            } else {
+                // Omit keyboard shortcuts while QR Code Studio is inactive so
+                // disabled QR commands never hijack ⌘S, ⌥⌘S, or ⇧⌘B in other
+                // workspaces, sheets, or the About window.
+                Button("Save QR as PNG...") {}
+                    .disabled(true)
+
+                Button("Save QR Style Preset...") {}
+                    .disabled(true)
+
+                Divider()
+
+                Button("Batch Export QR Codes...") {}
+                    .disabled(true)
             }
         }
 
         CommandGroup(replacing: .printItem) {
-            Button("Print QR Code...") {
-                target?.printQRCode()
+            if let target {
+                Button("Print QR Code...") {
+                    target.printQRCode()
+                }
+                .keyboardShortcut("p", modifiers: .command)
+                .disabled(!target.canExportOrPrint)
+            } else {
+                Button("Print QR Code...") {}
+                    .disabled(true)
             }
-            .keyboardShortcut("p", modifiers: .command)
-            .disabled(!canExportOrPrint)
         }
 
         CommandGroup(after: .pasteboard) {
@@ -143,25 +204,35 @@ private struct QRStudioCommands: Commands {
                     devToolsTarget.smartPasteFromClipboard()
                 }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
-            } else {
+            } else if let target {
                 Button("Copy QR Image") {
-                    target?.copyQRImage()
+                    target.copyQRImage()
                 }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
-                .disabled(!canExportOrPrint)
+                .disabled(!target.canExportOrPrint)
 
                 Button("Paste & Decode QR Image") {
-                    target?.pasteAndDecodeQRImage()
+                    target.pasteAndDecodeQRImage()
                 }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
-                .disabled(target == nil)
 
                 Divider()
 
                 Button("Reset QR Style") {
-                    target?.resetVisualStyle()
+                    target.resetVisualStyle()
                 }
-                .disabled(!canResetVisualStyle)
+                .disabled(!target.canResetVisualStyle)
+            } else {
+                Button("Copy QR Image") {}
+                    .disabled(true)
+
+                Button("Paste & Decode QR Image") {}
+                    .disabled(true)
+
+                Divider()
+
+                Button("Reset QR Style") {}
+                    .disabled(true)
             }
         }
 
@@ -178,12 +249,15 @@ private struct QRStudioCommands: Commands {
                     devToolsTarget.toggleHistory()
                 }
                 .keyboardShortcut("y", modifiers: .command)
-            } else {
+            } else if let target {
                 Button("Show QR History") {
-                    target?.viewModel?.toggleHistoryPopover()
+                    target.viewModel?.toggleHistoryPopover()
                 }
                 .keyboardShortcut("y", modifiers: .command)
-                .disabled(target == nil)
+                .disabled(target.viewModel == nil)
+            } else {
+                Button("Show QR History") {}
+                    .disabled(true)
             }
         }
     }
