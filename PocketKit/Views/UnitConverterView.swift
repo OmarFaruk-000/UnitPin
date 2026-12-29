@@ -128,7 +128,7 @@ private nonisolated final class UnitConverterEventMonitorTokenBox: @unchecked Se
 @MainActor
 final class UnitConverterUndoKeyMonitor {
     nonisolated(unsafe) private var eventMonitorBox: UnitConverterEventMonitorTokenBox?
-    private weak var hostWindow: NSWindow?
+    private(set) weak var hostWindow: NSWindow?
     private var onUndo: (() -> Bool)?
     private var onRedo: (() -> Bool)?
 
@@ -347,7 +347,9 @@ struct UnitConverterView: View {
                         onRedo: handleRedo,
                         favoritesPopover: { favoritesPopoverContent },
                         historyPopover: { historyPopoverContent },
-                        guidePopover: { UnitGuidePopoverView() }
+                        guidePopover: {
+                            UnitGuidePopoverView(initialParentWindow: undoKeyMonitor.hostWindow)
+                        }
                     )
 
                     UnitConverterHeroCard(
@@ -398,12 +400,17 @@ struct UnitConverterView: View {
                 .padding(.vertical, 18)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(Color(nsColor: .controlBackgroundColor))
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollContentBackground(.hidden)
+            .unitConverterHideTopScrollEdgeEffect()
+            .clipped()
 
             if showFeedback {
                 feedbackToastOverlay
             }
         }
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        .background(AdaptiveWorkspaceCanvas())
         .background(
             UnitConverterWindowAccessor { window in
                 undoKeyMonitor.attach(window: window)
@@ -742,6 +749,17 @@ struct UnitConverterView: View {
             withAnimation(.easeOut(duration: 0.2)) {
                 showFeedback = false
             }
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func unitConverterHideTopScrollEdgeEffect() -> some View {
+        if #available(macOS 26.0, *) {
+            self.scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            self
         }
     }
 }

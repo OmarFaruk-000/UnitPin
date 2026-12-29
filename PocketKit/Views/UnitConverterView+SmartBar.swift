@@ -475,7 +475,7 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
             Text("Below absolute zero")
                 .font(PocketTypography.meta.weight(.medium))
         }
-        .foregroundStyle(Color.orange)
+        .foregroundStyle(AdaptiveSemanticInk(tone: .orange))
         .padding(.horizontal, 7)
         .padding(.vertical, 2)
         .background(Color.orange.opacity(0.14), in: Capsule())
@@ -502,7 +502,7 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
     private func categoryBadge(_ title: String) -> some View {
         Text(title)
             .font(PocketTypography.meta)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AdaptiveSecondaryText())
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(Color.primary.opacity(0.06), in: Capsule())
@@ -544,7 +544,7 @@ private struct UnitSmartSearchRow: View {
 
                 Text(result.unit.symbol)
                     .font(PocketTypography.monoMeta)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AdaptiveSecondaryText())
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1.5)
                     .background(
@@ -557,7 +557,7 @@ private struct UnitSmartSearchRow: View {
                 if let storageStandardTag {
                     Text(storageStandardTag)
                         .font(PocketTypography.monoMeta)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AdaptiveSecondaryText())
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
                         .background(Color.primary.opacity(0.06), in: Capsule())
@@ -565,7 +565,7 @@ private struct UnitSmartSearchRow: View {
 
                 Text(result.category.rawValue)
                     .font(PocketTypography.meta)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AdaptiveSecondaryText())
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(Color.primary.opacity(0.06), in: Capsule())

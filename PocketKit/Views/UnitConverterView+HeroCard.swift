@@ -188,7 +188,7 @@ struct UnitConverterHeroCard: View {
             HStack(spacing: 8) {
                 Text("FROM")
                     .font(PocketTypography.meta)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AdaptiveSecondaryText())
 
                 Spacer(minLength: 4)
 
@@ -291,7 +291,7 @@ struct UnitConverterHeroCard: View {
             HStack(spacing: 8) {
                 Text("TO")
                     .font(PocketTypography.meta)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AdaptiveSecondaryText())
 
                 Spacer(minLength: 4)
 
@@ -344,11 +344,11 @@ struct UnitConverterHeroCard: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 12.5))
-                .foregroundStyle(.orange)
+                .foregroundStyle(AdaptiveSemanticInk(tone: .orange))
 
             Text("Below absolute zero (-273.15 °C / 0 K) — physically impossible temperature")
                 .font(PocketTypography.helper)
-                .foregroundStyle(.orange)
+                .foregroundStyle(AdaptiveSemanticInk(tone: .orange))
                 .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: 0)
@@ -397,11 +397,11 @@ struct UnitConverterHeroCard: View {
             HStack(spacing: 6) {
                 Image(systemName: "function")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AdaptiveSecondaryText())
 
                 Text("\(formula.equivalence) • \(formula.formula)")
                     .font(PocketTypography.monoMeta)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AdaptiveSecondaryText())
                     .lineLimit(1)
             }
             .padding(.horizontal, 9)

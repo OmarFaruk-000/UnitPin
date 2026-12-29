@@ -157,7 +157,7 @@ struct UnitCompareMatrixView: View {
             Text("\(count)")
                 .font(PocketTypography.monoMeta)
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AdaptiveSecondaryText())
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
                 .background(Color.primary.opacity(0.06), in: Capsule())
@@ -210,7 +210,7 @@ struct UnitCompareMatrixView: View {
 
                 Text("No units match \"\(trimmedSearchText)\"")
                     .font(PocketTypography.controlMedium)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AdaptiveSecondaryText())
 
                 Button("Clear Filter") {
                     viewModel.searchText = ""
@@ -220,7 +220,7 @@ struct UnitCompareMatrixView: View {
             } else {
                 Text("Enter a valid number or expression above to compare all units.")
                     .font(PocketTypography.helper)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AdaptiveSecondaryText())
             }
         }
         .frame(maxWidth: .infinity)
@@ -285,7 +285,7 @@ private struct UnitCompareCard: View {
                 if let standardTag = storageStandardTag {
                     Text(standardTag)
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(AdaptiveMutedText())
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(
@@ -296,7 +296,7 @@ private struct UnitCompareCard: View {
 
                 Text(item.unit.symbol)
                     .font(PocketTypography.monoMeta)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AdaptiveSecondaryText())
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
                     .background(
