@@ -7,14 +7,22 @@ import AppKit
 import SwiftUI
 
 struct UnitCompareMatrixView: View {
+    @Environment(\.touchMetrics) private var touchMetrics
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+
     @Bindable var viewModel: UnitConverterViewModel
     let onCopyValue: (String, String) -> Void
     let onSetAsSource: (Int, String) -> Void
     let onSetAsTarget: (Int) -> Void
 
-    private static let gridColumns: [GridItem] = [
-        GridItem(.adaptive(minimum: 272, maximum: 380), spacing: 14)
-    ]
+    private var gridColumns: [GridItem] {
+        [
+            GridItem(
+                .adaptive(minimum: touchComfortEnabled ? 290 : 272, maximum: 380),
+                spacing: touchComfortEnabled ? touchMetrics.sectionSpacing : 14
+            )
+        ]
+    }
 
     private var trimmedSearchText: String {
         viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -88,13 +96,13 @@ struct UnitCompareMatrixView: View {
     var body: some View {
         let items = filteredItems
 
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: touchComfortEnabled ? touchMetrics.sectionSpacing : 12) {
             matrixHeader(count: items.count)
 
             if items.isEmpty {
                 emptyStateCard
             } else {
-                LazyVGrid(columns: Self.gridColumns, spacing: 14) {
+                LazyVGrid(columns: gridColumns, spacing: touchComfortEnabled ? touchMetrics.sectionSpacing : 14) {
                     ForEach(items) { item in
                         UnitCompareCard(
                             item: item,
@@ -179,16 +187,19 @@ struct UnitCompareMatrixView: View {
                     viewModel.searchText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12.5))
+                        .font(.system(size: touchComfortEnabled ? 14 : 12.5))
                         .foregroundStyle(.secondary)
+                        .touchHitTarget()
                 }
                 .buttonStyle(.plain)
                 .help("Clear unit filter")
                 .accessibilityLabel("Clear filter")
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 7)
+        .padding(.leading, 11)
+        .padding(.trailing, viewModel.searchText.isEmpty ? 11 : 4)
+        .padding(.vertical, touchComfortEnabled ? 2 : 0)
+        .frame(minHeight: touchComfortEnabled ? touchMetrics.minHitTarget : 36)
         .background(
             Color(nsColor: .textBackgroundColor),
             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -216,7 +227,9 @@ struct UnitCompareMatrixView: View {
                     viewModel.searchText = ""
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(touchComfortEnabled ? .regular : .small)
+                .frame(minHeight: touchMetrics.minHitTarget)
+                .contentShape(Rectangle())
             } else {
                 Text("Enter a valid number or expression above to compare all units.")
                     .font(PocketTypography.helper)
@@ -252,6 +265,10 @@ private struct UnitCompareCard: View {
     let onSetAsSource: (Int, String) -> Void
     let onSetAsTarget: (Int) -> Void
 
+    @Environment(\.touchMetrics) private var touchMetrics
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+    @State private var isHovered: Bool = false
+
     private var isActive: Bool {
         item.isSource || item.isTarget
     }
@@ -267,7 +284,7 @@ private struct UnitCompareCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: touchComfortEnabled ? 14 : 12) {
             HStack(alignment: .center, spacing: 6) {
                 Text(ConversionRecord.displayUnitName(for: item.unit.name))
                     .font(.system(size: 13.5, weight: .semibold))
@@ -312,15 +329,16 @@ private struct UnitCompareCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
 
-            HStack(spacing: 8) {
+            HStack(spacing: touchComfortEnabled ? touchMetrics.controlSpacing : 8) {
                 Button {
                     onCopyValue(item.formattedValue, item.unit.name)
                 } label: {
                     Text("Copy")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: touchComfortEnabled ? 13 : 12.5, weight: .medium))
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.regular)
+                .controlSize(touchComfortEnabled ? .large : .regular)
+                .touchHitTarget()
                 .disabled(item.formattedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .help("Copy \(item.unit.name) value")
 
@@ -328,10 +346,11 @@ private struct UnitCompareCard: View {
                     onSetAsSource(item.unitIndex, item.formattedValue)
                 } label: {
                     Text("From")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: touchComfortEnabled ? 13 : 12.5, weight: .medium))
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.regular)
+                .controlSize(touchComfortEnabled ? .large : .regular)
+                .touchHitTarget()
                 .disabled(item.isSource)
                 .help("Set \(item.unit.name) as source")
 
@@ -339,17 +358,19 @@ private struct UnitCompareCard: View {
                     onSetAsTarget(item.unitIndex)
                 } label: {
                     Text("To")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: touchComfortEnabled ? 13 : 12.5, weight: .medium))
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.regular)
+                .controlSize(touchComfortEnabled ? .large : .regular)
+                .touchHitTarget()
                 .disabled(item.isTarget)
                 .help("Set \(item.unit.name) as target")
 
                 Spacer(minLength: 0)
             }
+            .touchHoverRevealed(isHovered: isHovered, isSelected: isActive)
         }
-        .padding(16)
+        .padding(touchComfortEnabled ? touchMetrics.cardPadding : 16)
         .background(
             AdaptiveCardBackground(),
             in: RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -361,6 +382,27 @@ private struct UnitCompareCard: View {
                     lineWidth: isActive ? 1.25 : 1
                 )
         )
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .contextMenu {
+            Button("Copy Value", systemImage: "doc.on.doc") {
+                onCopyValue(item.formattedValue, item.unit.name)
+            }
+            .disabled(item.formattedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            Divider()
+
+            Button("Set as From Unit", systemImage: "arrow.left.circle") {
+                onSetAsSource(item.unitIndex, item.formattedValue)
+            }
+            .disabled(item.isSource)
+
+            Button("Set as To Unit", systemImage: "arrow.right.circle") {
+                onSetAsTarget(item.unitIndex)
+            }
+            .disabled(item.isTarget)
+        }
     }
 
     private func activeRoleBadge(_ label: String) -> some View {

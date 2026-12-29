@@ -20,6 +20,9 @@ private enum UnitSmartBarFormatters {
 }
 
 struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View, GuidePopover: View>: View {
+    @Environment(\.touchMetrics) private var touchMetrics
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+
     @Bindable var viewModel: UnitConverterViewModel
     var smartBarFocus: FocusState<Bool>.Binding
     @Binding var isFavoritesPresented: Bool
@@ -146,7 +149,7 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
     }
 
     private var toolbarActions: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: touchComfortEnabled ? touchMetrics.controlSpacing : 6) {
             Button {
                 if let onUndo {
                     onUndo()
@@ -157,7 +160,8 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
                 Image(systemName: "arrow.uturn.backward")
             }
             .buttonStyle(.bordered)
-            .controlSize(.regular)
+            .controlSize(touchComfortEnabled ? .large : .regular)
+            .touchToolbarButton()
             .disabled(!viewModel.canUndo)
             .help("Undo (⌘Z)")
             .accessibilityLabel("Undo")
@@ -172,13 +176,14 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
                 Image(systemName: "arrow.uturn.forward")
             }
             .buttonStyle(.bordered)
-            .controlSize(.regular)
+            .controlSize(touchComfortEnabled ? .large : .regular)
+            .touchToolbarButton()
             .disabled(!viewModel.canRedo)
             .help("Redo (⇧⌘Z)")
             .accessibilityLabel("Redo")
 
             Divider()
-                .frame(height: 18)
+                .frame(height: touchComfortEnabled ? 22 : 18)
                 .padding(.horizontal, 2)
 
             Button {
@@ -195,7 +200,8 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
                 }
             }
             .buttonStyle(.bordered)
-            .controlSize(.regular)
+            .controlSize(touchComfortEnabled ? .large : .regular)
+            .touchToolbarButton()
             .help("Pinned Pairs")
             .accessibilityLabel("Pinned Pairs")
             .accessibilityValue(viewModel.pinnedPairs.isEmpty ? "" : "\(viewModel.pinnedPairs.count)")
@@ -216,7 +222,8 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
                 }
             }
             .buttonStyle(.bordered)
-            .controlSize(.regular)
+            .controlSize(touchComfortEnabled ? .large : .regular)
+            .touchToolbarButton()
             .help("Conversion History")
             .accessibilityLabel("Conversion History")
             .accessibilityValue(viewModel.history.isEmpty ? "" : "\(viewModel.history.count)")
@@ -230,7 +237,8 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
                 Image(systemName: "questionmark.circle")
             }
             .buttonStyle(.bordered)
-            .controlSize(.regular)
+            .controlSize(touchComfortEnabled ? .large : .regular)
+            .touchToolbarButton()
             .help("Unit Converter Guide")
             .accessibilityLabel("Unit Converter Guide")
             .sheet(isPresented: $isGuidePresented) {
@@ -285,16 +293,19 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
                     viewModel.clearSmartQuery()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
+                        .font(.system(size: touchComfortEnabled ? 15.5 : 14))
                         .foregroundStyle(.secondary)
+                        .touchHitTarget()
                 }
                 .buttonStyle(.plain)
                 .help("Clear quick search")
                 .accessibilityLabel("Clear quick search")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10.5)
+        .padding(.leading, 14)
+        .padding(.trailing, viewModel.smartQueryText.isEmpty ? 14 : 4)
+        .padding(.vertical, touchComfortEnabled ? 2 : 1)
+        .frame(minHeight: touchComfortEnabled ? touchMetrics.minHitTarget : 38)
         .background(
             Color(nsColor: .textBackgroundColor),
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -314,7 +325,7 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
         let match = viewModel.smartQueryMatch
         let searchResults = Array(viewModel.crossCategorySearchResults.prefix(6))
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: touchComfortEnabled ? touchMetrics.controlSpacing : 8) {
             if let match {
                 smartMatchStrip(for: match)
             }
@@ -324,7 +335,7 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
             }
 
             if !searchResults.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: touchComfortEnabled ? 6 : 4) {
                     ForEach(searchResults) { result in
                         UnitSmartSearchRow(result: result) {
                             onSelectSearchResult(result)
@@ -352,7 +363,7 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
                 .padding(.vertical, 4)
             }
         }
-        .padding(10)
+        .padding(touchComfortEnabled ? touchMetrics.cardPadding : 10)
         .background(
             AdaptiveCardBackground(),
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -401,8 +412,8 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.horizontal, touchComfortEnabled ? 12 : 10)
+        .padding(.vertical, touchComfortEnabled ? 8 : 5)
         .background(
             Color.accentColor.opacity(0.09),
             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -451,21 +462,27 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
 
     @ViewBuilder
     private func smartMatchButtons(formattedTarget: String?, hasTarget: Bool) -> some View {
-        if let formattedTarget, hasTarget {
-            Button("Copy") {
-                onCopySmartResult(formattedTarget)
+        HStack(spacing: touchMetrics.controlSpacing) {
+            if let formattedTarget, hasTarget {
+                Button("Copy") {
+                    onCopySmartResult(formattedTarget)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(touchComfortEnabled ? .regular : .small)
+                .frame(minHeight: touchMetrics.minHitTarget)
+                .contentShape(Rectangle())
+                .fixedSize()
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+
+            Button("Apply ↵") {
+                onApplySmartQuery()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(touchComfortEnabled ? .regular : .small)
+            .frame(minHeight: touchMetrics.minHitTarget)
+            .contentShape(Rectangle())
             .fixedSize()
         }
-
-        Button("Apply ↵") {
-            onApplySmartQuery()
-        }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.small)
-        .fixedSize()
     }
 
     private var belowAbsoluteZeroBadge: some View {
@@ -515,6 +532,8 @@ private struct UnitSmartSearchRow: View {
     let result: UnitSearchResult
     let onSelect: () -> Void
 
+    @Environment(\.touchMetrics) private var touchMetrics
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
     @State private var isHovered: Bool = false
 
     private var storageStandardTag: String? {
@@ -570,13 +589,14 @@ private struct UnitSmartSearchRow: View {
                     .padding(.vertical, 2)
                     .background(Color.primary.opacity(0.06), in: Capsule())
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
+            .padding(.horizontal, touchComfortEnabled ? 10 : 8)
+            .padding(.vertical, touchComfortEnabled ? 8 : 5)
+            .frame(maxWidth: .infinity, minHeight: touchMetrics.listRowMinHeight, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }

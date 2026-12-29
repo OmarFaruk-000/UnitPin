@@ -9,6 +9,8 @@ import SwiftUI
 struct UnitGuidePopoverView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.touchMetrics) private var touchMetrics
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
 
     private let onDismiss: (() -> Void)?
 
@@ -163,9 +165,9 @@ struct UnitGuidePopoverView: View {
                 .opacity(colorScheme == .dark ? 0.5 : 0.7)
 
             ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: isCompact ? 11 : 13) {
+                VStack(alignment: .leading, spacing: touchComfortEnabled ? touchMetrics.sectionSpacing : (isCompact ? 11 : 13)) {
                     // Row 1: Smart Quick Bar & Inline Math | 15 Offline Categories
-                    HStack(alignment: .top, spacing: isCompact ? 12 : 14) {
+                    HStack(alignment: .top, spacing: touchComfortEnabled ? touchMetrics.sectionSpacing : (isCompact ? 12 : 14)) {
                         smartBarAndMathCard
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
@@ -175,7 +177,7 @@ struct UnitGuidePopoverView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                     // Row 2: Compare-All Matrix & Smart Readouts | Pinned Pairs, History & Menu Bar
-                    HStack(alignment: .top, spacing: isCompact ? 12 : 14) {
+                    HStack(alignment: .top, spacing: touchComfortEnabled ? touchMetrics.sectionSpacing : (isCompact ? 12 : 14)) {
                         compareAndReadoutsCard
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
@@ -187,8 +189,8 @@ struct UnitGuidePopoverView: View {
                     // Row 3: Full-Width Aligned 2-Column Keyboard Shortcuts Card
                     keyboardShortcutsCard
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, isCompact ? 12 : 15)
+                .padding(.horizontal, touchComfortEnabled ? touchMetrics.cardPadding : 16)
+                .padding(.vertical, touchComfortEnabled ? touchMetrics.cardPadding : (isCompact ? 12 : 15))
                 .frame(maxWidth: .infinity, alignment: .top)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -338,15 +340,19 @@ struct UnitGuidePopoverView: View {
 
             Spacer(minLength: 8)
 
-            Button("Done") {
+            Button {
                 if let onDismiss {
                     onDismiss()
                 } else {
                     dismiss()
                 }
+            } label: {
+                Text("Done")
+                    .padding(.horizontal, touchComfortEnabled ? 6 : 2)
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.regular)
+            .controlSize(touchComfortEnabled ? .large : .regular)
+            .touchHitTarget()
             .keyboardShortcut(.cancelAction)
         }
     }
@@ -648,8 +654,8 @@ struct UnitGuidePopoverView: View {
             content()
                 .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(.horizontal, isCompact ? 12 : 14)
-        .padding(.vertical, isCompact ? 10 : 12)
+        .padding(.horizontal, touchComfortEnabled ? touchMetrics.cardPadding : (isCompact ? 12 : 14))
+        .padding(.vertical, touchComfortEnabled ? max(touchMetrics.cardPadding - 2, 14) : (isCompact ? 10 : 12))
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(
             AdaptiveCardBackground(),

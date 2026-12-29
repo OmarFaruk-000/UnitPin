@@ -12,12 +12,14 @@ struct UnitFavoritesPopoverView: View {
     let onMove: (Int, Int) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.touchMetrics) private var touchMetrics
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             headerSection
-                .padding(.horizontal, 14)
-                .padding(.top, 14)
+                .padding(.horizontal, touchComfortEnabled ? touchMetrics.cardPadding : 14)
+                .padding(.top, touchComfortEnabled ? touchMetrics.cardPadding : 14)
                 .padding(.bottom, 10)
 
             Divider()
@@ -27,7 +29,7 @@ struct UnitFavoritesPopoverView: View {
                 emptyStateView
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 8) {
+                    LazyVStack(spacing: touchComfortEnabled ? touchMetrics.controlSpacing : 8) {
                         ForEach(Array(viewModel.pinnedPairs.enumerated()), id: \.element.id) { index, pair in
                             UnitFavoriteRowCard(
                                 pair: pair,
@@ -40,13 +42,13 @@ struct UnitFavoritesPopoverView: View {
                             )
                         }
                     }
-                    .padding(12)
+                    .padding(touchComfortEnabled ? touchMetrics.cardPadding : 12)
                 }
-                .frame(maxHeight: 344)
+                .frame(maxHeight: touchComfortEnabled ? 400 : 344)
             }
         }
-        .frame(width: 360)
-        .frame(maxHeight: 420)
+        .frame(width: touchComfortEnabled ? 430 : 380)
+        .frame(maxHeight: touchComfortEnabled ? 480 : 420)
     }
 
     // MARK: - Header
@@ -150,6 +152,8 @@ private struct UnitFavoriteRowCard: View {
     let onUnpin: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.touchMetrics) private var touchMetrics
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
     @State private var isHovered: Bool = false
 
     private var categoryIconName: String {
@@ -201,22 +205,24 @@ private struct UnitFavoriteRowCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 2) {
-                UnitFavoriteIconButton(
-                    systemName: "chevron.up",
-                    isDisabled: !canMoveUp,
-                    isDestructive: false,
-                    helpText: "Move up",
-                    action: onMoveUp
-                )
+            HStack(spacing: touchMetrics.controlSpacing) {
+                HStack(spacing: touchComfortEnabled ? 4 : 0) {
+                    UnitFavoriteIconButton(
+                        systemName: "chevron.up",
+                        isDisabled: !canMoveUp,
+                        isDestructive: false,
+                        helpText: "Move up",
+                        action: onMoveUp
+                    )
 
-                UnitFavoriteIconButton(
-                    systemName: "chevron.down",
-                    isDisabled: !canMoveDown,
-                    isDestructive: false,
-                    helpText: "Move down",
-                    action: onMoveDown
-                )
+                    UnitFavoriteIconButton(
+                        systemName: "chevron.down",
+                        isDisabled: !canMoveDown,
+                        isDestructive: false,
+                        helpText: "Move down",
+                        action: onMoveDown
+                    )
+                }
 
                 UnitFavoriteIconButton(
                     systemName: "star.slash",
@@ -226,11 +232,13 @@ private struct UnitFavoriteRowCard: View {
                     action: onUnpin
                 )
             }
+            .touchHoverRevealed(isHovered: isHovered)
             .contentShape(Rectangle())
             .onTapGesture {}
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
+        .padding(.horizontal, touchComfortEnabled ? 12 : 10)
+        .padding(.vertical, touchComfortEnabled ? 11 : 9)
+        .frame(minHeight: touchMetrics.listRowMinHeight)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(cardBackgroundColor)
@@ -296,19 +304,22 @@ private struct UnitFavoriteIconButton: View {
     let action: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
     @State private var isHovered: Bool = false
 
     var body: some View {
+        let visualSize: CGFloat = touchComfortEnabled ? 30 : 22
+
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: touchComfortEnabled ? 13 : 11, weight: .semibold))
                 .foregroundStyle(foregroundColor)
-                .frame(width: 22, height: 22)
+                .frame(width: visualSize, height: visualSize)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(backgroundColor)
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .touchHitTarget()
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)

@@ -245,6 +245,9 @@ struct UnitConverterView: View {
         let canRedo: Bool
     }
 
+    @Environment(\.touchMetrics) private var touchMetrics
+    @Environment(\.touchComfortEnabled) private var touchComfortEnabled
+
     @State private var viewModel: UnitConverterViewModel
     @State private var commandTarget = UnitConverterCommandTarget()
     @State private var undoKeyMonitor = UnitConverterUndoKeyMonitor()
@@ -328,7 +331,7 @@ struct UnitConverterView: View {
     var body: some View {
         ZStack(alignment: .top) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: touchComfortEnabled ? max(touchMetrics.sectionSpacing, 20) : 16) {
                     UnitConverterSmartBarSection(
                         viewModel: viewModel,
                         smartBarFocus: $isSmartBarFocused,
@@ -397,7 +400,7 @@ struct UnitConverterView: View {
                     )
                 }
                 .padding(.horizontal, 22)
-                .padding(.vertical, 18)
+                .padding(.vertical, touchComfortEnabled ? 20 : 18)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
