@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="UnitPin — Fast Offline Unit Converter">
+  <title>UnitPin</title>
+  <defs>
+    <linearGradient id="bgGrad" x1="100" y1="100" x2="924" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F6FCFD"/>
+      <stop offset="50%" stop-color="#E6F5F7"/>
+      <stop offset="100%" stop-color="#D4ECF0"/>
+    </linearGradient>
+    <radialGradient id="topSheen" cx="512" cy="140" r="510" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="topRim" x1="512" y1="100" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.65"/>
+      <stop offset="34%" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bottomShade" x1="512" y1="924" x2="512" y2="828" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="squircleClip">
+      <path d="M 381.78 100.00 L 642.22 100.00 C 723.36 100.00, 763.93 100.00, 807.60 113.81 C 850.95 127.52, 896.48 173.05, 910.19 216.40 C 924.00 260.07, 924.00 300.64, 924.00 381.78 L 924.00 642.22 C 924.00 723.36, 924.00 763.93, 910.19 807.60 C 896.48 850.95, 850.95 896.48, 807.60 910.19 C 763.93 924.00, 723.36 924.00, 642.22 924.00 L 381.78 924.00 C 300.64 924.00, 260.07 924.00, 216.40 910.19 C 173.05 896.48, 127.52 850.95, 113.81 807.60 C 100.00 763.93, 100.00 723.36, 100.00 642.22 L 100.00 381.78 C 100.00 300.64, 100.00 260.07, 113.81 216.40 C 127.52 173.05, 173.05 127.52, 216.40 113.81 C 260.07 100.00, 300.64 100.00, 381.78 100.00 Z"/>
+    </clipPath>
+    <filter id="dockShadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="16" stdDeviation="16" flood-color="#0F172A" flood-opacity="0.18"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.12"/>
+    </filter>
+    <linearGradient id="topBarGrad" x1="512" y1="280" x2="512" y2="468" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE"/>
+      <stop offset="52%" stop-color="#CDEBFD"/>
+      <stop offset="100%" stop-color="#BAE6FD"/>
+    </linearGradient>
+    <linearGradient id="botBarGrad" x1="512" y1="556" x2="512" y2="744" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CCFBF1"/>
+      <stop offset="52%" stop-color="#B3F9EB"/>
+      <stop offset="100%" stop-color="#99F6E4"/>
+    </linearGradient>
+    <linearGradient id="medallionGrad" x1="422" y1="410" x2="606" y2="614" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="52%" stop-color="#22C3BE"/>
+      <stop offset="100%" stop-color="#14B8A6"/>
+    </linearGradient>
+    <radialGradient id="badgeSheen" cx="476" cy="460" r="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="topBarClip">
+      <rect x="208" y="280" width="608" height="188" rx="40" ry="40"/>
+    </clipPath>
+    <clipPath id="botBarClip">
+      <rect x="208" y="556" width="608" height="188" rx="40" ry="40"/>
+    </clipPath>
+    <filter id="barShadow" x="-15%" y="-20%" width="130%" height="150%">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#0369A1" flood-opacity="0.11"/>
+    </filter>
+    <filter id="medallionShadow" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#0F172A" flood-opacity="0.16"/>
+    </filter>
+    <filter id="arrowShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#0F766E" flood-opacity="0.24"/>
+    </filter>
+  </defs>
+  <g filter="url(#dockShadow)">
+    <g clip-path="url(#squircleClip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#bgGrad)"/>
+      <rect x="100" y="100" width="824" height="824" fill="url(#topSheen)"/>
+      <rect x="100" y="828" width="824" height="96" fill="url(#bottomShade)"/>
+      <path d="M 381.78 100.00 L 642.22 100.00 C 723.36 100.00, 763.93 100.00, 807.60 113.81 C 850.95 127.52, 896.48 173.05, 910.19 216.40 C 924.00 260.07, 924.00 300.64, 924.00 381.78 L 924.00 642.22 C 924.00 723.36, 924.00 763.93, 910.19 807.60 C 896.48 850.95, 850.95 896.48, 807.60 910.19 C 763.93 924.00, 723.36 924.00, 642.22 924.00 L 381.78 924.00 C 300.64 924.00, 260.07 924.00, 216.40 910.19 C 173.05 896.48, 127.52 850.95, 113.81 807.60 C 100.00 763.93, 100.00 723.36, 100.00 642.22 L 100.00 381.78 C 100.00 300.64, 100.00 260.07, 113.81 216.40 C 127.52 173.05, 173.05 127.52, 216.40 113.81 C 260.07 100.00, 300.64 100.00, 381.78 100.00 Z" fill="none" stroke="url(#topRim)" stroke-width="4.5"/>
+      <path d="M 381.78 100.00 L 642.22 100.00 C 723.36 100.00, 763.93 100.00, 807.60 113.81 C 850.95 127.52, 896.48 173.05, 910.19 216.40 C 924.00 260.07, 924.00 300.64, 924.00 381.78 L 924.00 642.22 C 924.00 723.36, 924.00 763.93, 910.19 807.60 C 896.48 850.95, 850.95 896.48, 807.60 910.19 C 763.93 924.00, 723.36 924.00, 642.22 924.00 L 381.78 924.00 C 300.64 924.00, 260.07 924.00, 216.40 910.19 C 173.05 896.48, 127.52 850.95, 113.81 807.60 C 100.00 763.93, 100.00 723.36, 100.00 642.22 L 100.00 381.78 C 100.00 300.64, 100.00 260.07, 113.81 216.40 C 127.52 173.05, 173.05 127.52, 216.40 113.81 C 260.07 100.00, 300.64 100.00, 381.78 100.00 Z" fill="none" stroke="#0F766E" stroke-opacity="0.16" stroke-width="4"/>
+    <g filter="url(#barShadow)">
+      <rect x="208" y="280" width="608" height="188" rx="40" ry="40" fill="url(#topBarGrad)"/>
+    </g>
+    <g clip-path="url(#topBarClip)">
+      <rect x="254.00" y="390.00" width="16.00" height="94.00" rx="8.00" fill="#0284C7" fill-opacity="0.94"/>
+      <rect x="304.50" y="420.00" width="15.00" height="63.00" rx="7.50" fill="#0284C7" fill-opacity="0.62"/>
+      <rect x="354.00" y="390.00" width="16.00" height="94.00" rx="8.00" fill="#0284C7" fill-opacity="0.94"/>
+      <rect x="404.50" y="420.00" width="15.00" height="63.00" rx="7.50" fill="#0284C7" fill-opacity="0.62"/>
+      <rect x="454.00" y="390.00" width="16.00" height="94.00" rx="8.00" fill="#0284C7" fill-opacity="0.94"/>
+      <rect x="504.50" y="420.00" width="15.00" height="63.00" rx="7.50" fill="#0284C7" fill-opacity="0.62"/>
+      <rect x="554.00" y="390.00" width="16.00" height="94.00" rx="8.00" fill="#0284C7" fill-opacity="0.94"/>
+      <rect x="604.50" y="420.00" width="15.00" height="63.00" rx="7.50" fill="#0284C7" fill-opacity="0.62"/>
+      <rect x="654.00" y="390.00" width="16.00" height="94.00" rx="8.00" fill="#0284C7" fill-opacity="0.94"/>
+      <rect x="704.50" y="420.00" width="15.00" height="63.00" rx="7.50" fill="#0284C7" fill-opacity="0.62"/>
+      <rect x="754.00" y="390.00" width="16.00" height="94.00" rx="8.00" fill="#0284C7" fill-opacity="0.94"/>
+    </g>
+    <rect x="208" y="280" width="608" height="188" rx="40" ry="40" fill="none" stroke="#7DD3FC" stroke-opacity="0.90" stroke-width="3"/>
+    <g filter="url(#barShadow)">
+      <rect x="208" y="556" width="608" height="188" rx="40" ry="40" fill="url(#botBarGrad)"/>
+    </g>
+    <g clip-path="url(#botBarClip)">
+      <rect x="258.00" y="540.00" width="16.00" height="66.00" rx="8.00" fill="#0D9488" fill-opacity="0.62"/>
+      <rect x="339.00" y="538.00" width="18.00" height="96.00" rx="9.00" fill="#0D9488" fill-opacity="0.94"/>
+      <rect x="422.00" y="540.00" width="16.00" height="66.00" rx="8.00" fill="#0D9488" fill-opacity="0.62"/>
+      <rect x="503.00" y="538.00" width="18.00" height="96.00" rx="9.00" fill="#0D9488" fill-opacity="0.94"/>
+      <rect x="586.00" y="540.00" width="16.00" height="66.00" rx="8.00" fill="#0D9488" fill-opacity="0.62"/>
+      <rect x="667.00" y="538.00" width="18.00" height="96.00" rx="9.00" fill="#0D9488" fill-opacity="0.94"/>
+      <rect x="750.00" y="540.00" width="16.00" height="66.00" rx="8.00" fill="#0D9488" fill-opacity="0.62"/>
+    </g>
+    <rect x="208" y="556" width="608" height="188" rx="40" ry="40" fill="none" stroke="#5EEAD4" stroke-opacity="0.92" stroke-width="3"/>
+    <g filter="url(#medallionShadow)">
+      <circle cx="512" cy="512" r="138" fill="#FFFFFF"/>
+    </g>
+    <circle cx="512" cy="512" r="124" fill="url(#medallionGrad)"/>
+    <circle cx="512" cy="512" r="124" fill="url(#badgeSheen)"/>
+    <g filter="url(#arrowShadow)" fill="none" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M 444 474 L 576 474 M 544 442 L 576 474 L 544 506"/>
+      <path d="M 580 550 L 448 550 M 480 518 L 448 550 L 480 582"/>
+    </g>
+    </g>
+  </g>
+</svg>
