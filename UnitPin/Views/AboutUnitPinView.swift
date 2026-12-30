@@ -31,10 +31,13 @@ nonisolated struct AppVersionInfo: Equatable, Sendable {
     nonisolated var displayString: String { "Version \(version) (\(build))" }
 }
 
-/// Ultra-minimalist single-instance About window (280×220 pt).
+/// Ultra-minimalist single-instance About window (280×200 pt).
 struct AboutUnitPinView: View {
     nonisolated static let windowID = "about-unitpin"
-    nonisolated static let windowSize = CGSize(width: 280, height: 220)
+    nonisolated static let windowSize = CGSize(width: 280, height: 200)
+    nonisolated static let appName = "UnitPin"
+    nonisolated static let subtitle = "Fast Offline Unit Converter"
+    nonisolated static let copyright = "© 2026 Lornwell Software"
 
     @Environment(\.dismiss) private var dismiss
 
@@ -53,19 +56,14 @@ struct AboutUnitPinView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .accessibilityHidden(true)
 
-            Text("UnitPin")
+            Text(Self.appName)
                 .font(.title3.bold())
                 .padding(.top, 8)
 
-            Text("Fast Offline Unit Converter")
+            Text(Self.subtitle)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .padding(.top, 2)
-
-            Text("100% Zero-Network Offline")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 4)
 
             Text(versionInfo.displayString)
                 .font(.caption)
@@ -74,12 +72,13 @@ struct AboutUnitPinView: View {
                 .textSelection(.enabled)
                 .padding(.top, 6)
 
-            Text("© 2026 Lornwell Software")
+            Text(Self.copyright)
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
                 .padding(.top, 8)
         }
         .multilineTextAlignment(.center)
+        .padding(.horizontal, 16)
         .frame(width: Self.windowSize.width, height: Self.windowSize.height)
         .background(AboutWindowConfigurator())
         .background {
