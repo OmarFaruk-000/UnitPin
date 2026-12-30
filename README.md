@@ -4,7 +4,7 @@
 
 # UnitPin
 
-**Fast Offline Unit Converter — Built 100% Native for macOS**
+**Fast Offline Unit Converter — Built Natively for macOS**
 
 UnitPin is an **offline-first**, zero-dependency macOS unit converter by **Lornwell Software**, built with **Swift**, **SwiftUI**, and **Swift 6 strict concurrency**. Designed around Apple Human Interface Guidelines (HIG), it pairs a pure-Swift precision conversion engine across **15 measurement categories** with natural-language query parsing (`⌘K`), inline math evaluation, a Compare-All Matrix, Pinned Pairs, atomic local persistence, and **Menu Bar Quick Convert**.
 
@@ -12,7 +12,7 @@ UnitPin is an **offline-first**, zero-dependency macOS unit converter by **Lornw
 ![macOS](https://img.shields.io/badge/macOS-15.6%2B-000000?logo=apple&logoColor=white)
 ![Hardware](https://img.shields.io/badge/Hardware-Apple%20Silicon-1D1D1F?logo=apple&logoColor=white)
 ![Swift](https://img.shields.io/badge/Swift-6%20Strict%20Concurrency-F05138?logo=swift&logoColor=white)
-![Architecture](https://img.shields.io/badge/Architecture-100%25%20Offline-2E7D32)
+![Architecture](https://img.shields.io/badge/Architecture-Fully%20Offline-2E7D32)
 ![Dependencies](https://img.shields.io/badge/Third--Party%20Dependencies-Zero-0A66C2)
 ![Tests](https://img.shields.io/badge/Tests-443%20Passing-2E7D32)
 ![License](https://img.shields.io/badge/License-MIT-6A1B9A)
@@ -21,7 +21,7 @@ UnitPin is an **offline-first**, zero-dependency macOS unit converter by **Lornw
 
 ## Core Design Principles
 
-a. **100% Offline & Zero-Network Privacy:** Every conversion, natural-language query, inline expression, formula, compound readout, and local preference runs entirely on-device with zero network entitlements, zero telemetry, and zero cloud accounts.
+a. **Fully Offline & Zero-Network Privacy:** Every conversion, natural-language query, inline expression, formula, compound readout, and local preference runs entirely on-device with zero network entitlements, zero telemetry, and zero cloud accounts.
 
 b. **Zero Third-Party Dependencies:** Built exclusively on native Apple frameworks (`SwiftUI`, `AppKit`, `Foundation`, `Observation`, `IOKit`) for instant launch, minimal footprint, and long-term platform stability.
 
@@ -98,7 +98,7 @@ UnitPin's standalone codebase has completed full line-by-line audit hardening, e
 | **Test Suite (`UnitPinTests/`)** | 15 Swift files (10,149 lines) |
 | **Automated Tests** | **443 / 443 passing** (213 XCTest + 230 Swift Testing) |
 | **Concurrency & Build** | Swift 6 Strict Concurrency (`complete`) — **0 errors, 0 warnings** |
-| **Third-Party Dependencies** | **0** (100% native Apple frameworks) |
+| **Third-Party Dependencies** | **0** (Apple frameworks only) |
 
 ---
 
@@ -239,7 +239,13 @@ swift test --no-parallel
 
 ## Lornwell Software Suite
 
-**UnitPin** is part of the offline-first macOS utility suite by **Lornwell Software**, alongside sibling standalone apps **QRDraft** and **DevTill**—each crafted natively in Swift & SwiftUI with strict App Sandboxing and zero third-party dependencies.
+UnitPin is part of **Lornwell Software**'s suite of focused, native, offline-first macOS utilities:
+
+| App | Focus | Repository |
+| :--- | :--- | :--- |
+| **UnitPin** | Offline Smart Unit Converter & Natural Query Bar | [OmarFaruk-000/UnitPin](https://github.com/OmarFaruk-000/UnitPin) |
+| **QRDraft** | Offline QR Code Studio, Brand Kit & Batch Exporter | [OmarFaruk-000/QRDraft](https://github.com/OmarFaruk-000/QRDraft) |
+| **DevTill** | Offline JSON, JWT & Developer Tools (`14` utilities + Large-File JSON) | [OmarFaruk-000/DevTill](https://github.com/OmarFaruk-000/DevTill) |
 
 ---
 
