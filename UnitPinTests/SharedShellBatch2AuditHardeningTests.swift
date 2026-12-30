@@ -112,7 +112,19 @@ struct SharedShellBatch2AuditHardeningTests {
         #expect(result.idempotent == true)
     }
 
-    // MARK: - 3. MainWindowRegistry vs AboutUnitPinView.windowID
+    // MARK: - 3. AboutUnitPinView Layout & Copy Contract
+
+    @Test("AboutUnitPinView uses compact 280x200 framing and streamlined Lornwell Software copy")
+    func aboutWindowLayoutAndCopyContract() {
+        #expect(AboutUnitPinView.windowID == "about-unitpin")
+        #expect(AboutUnitPinView.windowSize == CGSize(width: 280, height: 200))
+        #expect(AboutUnitPinView.appName == "UnitPin")
+        #expect(AboutUnitPinView.subtitle == "Fast Offline Unit Converter")
+        #expect(AboutUnitPinView.copyright == "© 2026 Lornwell Software")
+        #expect(!AboutUnitPinView.subtitle.localizedCaseInsensitiveContains("Zero-Network"))
+    }
+
+    // MARK: - 4. MainWindowRegistry vs AboutUnitPinView.windowID
 
     @Test("MainWindowRegistry.frontmostMainWindow ignores an unregistered About window even when canBecomeMain is true")
     @MainActor
