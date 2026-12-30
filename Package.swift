@@ -2,26 +2,26 @@
 import PackageDescription
 
 let package = Package(
-    name: "PocketKit",
+    name: "UnitPin",
     platforms: [
         .macOS("15.6")
     ],
     products: [
         .library(
-            name: "PocketKitCore",
-            targets: ["PocketKitCore"]),
+            name: "UnitPin",
+            targets: ["UnitPin"]),
     ],
     targets: [
         .target(
-            name: "PocketKitCore",
+            name: "UnitPin",
             dependencies: [],
-            path: "PocketKit",
-            exclude: ["PocketKitApp.swift", "Assets.xcassets", "PocketKit.entitlements", "Info.plist"]
+            path: "UnitPin",
+            exclude: ["UnitPinApp.swift", "Assets.xcassets", "UnitPin.entitlements", "Info.plist"]
         ),
         .testTarget(
-            name: "PocketKitTests",
-            dependencies: ["PocketKitCore"],
-            path: "PocketKitTests"
+            name: "UnitPinTests",
+            dependencies: ["UnitPin"],
+            path: "UnitPinTests"
         ),
     ]
 )
