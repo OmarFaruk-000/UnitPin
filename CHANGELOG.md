@@ -1,14 +1,53 @@
 # Changelog
 
-All notable changes to **PocketKit** are documented in this file.
+All notable changes to **UnitPin** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [v0.3.0] - 2026-12-22 — Smart Unit Converter
+## [1.0.0] - 2026-12-30 — Standalone UnitPin Release
 
-Completed the offline-first, zero-dependency **Smart Unit Converter** module across Phases 3.1–3.5 with Swift 6 strict concurrency and a standalone-ready architecture.
+Extracted **UnitPin** (`Fast Offline Unit Converter`) from the archived `PocketKit` monolith (`v0.5-monolith-archive`) into a dedicated, standalone macOS app published under **Lornwell Software** (`com.lornwell.unitpin`).
+
+### Added
+
+- **Standalone Identity & Locked Brand Iconography:**
+  - Established standalone `UnitPin.xcodeproj` and `Package.swift` under **Lornwell Software** (`com.lornwell.unitpin`).
+  - Integrated locked Phase 2 macOS brand iconography (`BrandAssets/UnitPin/AppIcon.appiconset`, `Layered/`, and `BrandMark.svg`).
+- **Streamlined Native App Shell:**
+  - Added ultra-minimalist single-instance `280 × 200` `About UnitPin` window (`AboutUnitPinView`) aligned across the Lornwell Software macOS suite.
+  - Added dedicated `Settings` scene (`⌘,`) and `View` menu controls for hardware-gated **Touch Comfort Spacing**.
+- **Hardware-Gated Touch-Ready Ergonomics (`TouchErgonomics`):**
+  - Introduced a two-tier hybrid pointer + touch architecture with an always-on desktop baseline (`≥ 36pt` fingertip hit targets, hover-free resting visibility for secondary actions) and opt-in **Touch Comfort Spacing** (`44pt` hit targets, roomier rows) gated via sandbox-safe IOKit touchscreen detection.
+  - Added `TouchErgonomicsTests` verifying density tokens, hardware gating, and hover-free opacity contracts.
+- **Strict Zero-Network Sandbox:**
+  - Configured `UnitPin/UnitPin.entitlements` with `com.apple.security.app-sandbox = true` and **zero** network, location, printing, or external file-access entitlements.
+  - Migrated private atomic persistence path cleanly to `~/Library/Application Support/UnitPin/UnitConverter/`.
+- **Verified Standalone Test Suite:**
+  - Verified **443 / 443 passing tests** (213 XCTest + 230 Swift Testing across 15 test files) with zero errors and zero warnings under Swift 6 strict concurrency.
+
+---
+
+## [0.4.0] - 2026-12-26 — Full Audit Hardening & Exhaustive Round-Trip Verification
+
+Completed line-by-line code audits, batch hardening, and exhaustive cross-category round-trip testing across Unit Converter and Shared App Shell layers.
+
+### Added
+
+- **Exhaustive Matrix & Round-Trip Verification:**
+  - Added `UnitExhaustiveMatrixRoundTripTests` covering all 15 unit categories, SI/IEC digital storage modes, case-sensitive data rates, and isolated storage round-trips.
+- **Multi-Batch Audit Hardening:**
+  - Added `UnitBatch1AAuditHardeningTests` through `UnitBatch3BAuditHardeningTests`, `UnitConverterHardeningV032Tests`, and `SharedShellBatch1AuditHardeningTests` / `SharedShellBatch2AuditHardeningTests`.
+  - Hardened target-input bidirectional editing (exact unrounded state with zero rounding-loop drift), cross-standard `GiB ⇄ GB` conversions, case-sensitive bit-vs-byte & SI prefix conflict guards, POSIX decimal & scientific formatting, and private `0o600`/`0o700` storage error recovery.
+- **Hardened App Shell & Adaptive Contrast:**
+  - Added `MainWindowRegistry` for deterministic multi-window routing, reference-counted panel-safe `ClickOutsideFocusDismissal`, `AdaptiveStyles` (Light/Dark + Increased Contrast), and `LiquidGlassSegmentedControl` (native `.tabs` capsule on macOS 27+ with `.segmented` fallback).
+
+---
+
+## [0.3.0] - 2026-12-22 — Smart Unit Converter
+
+Completed the offline-first, zero-dependency **Smart Unit Converter** engine and workspace across Phases 3.1–3.5 with Swift 6 strict concurrency and a standalone-ready architecture.
 
 ### Added
 
@@ -21,36 +60,21 @@ Completed the offline-first, zero-dependency **Smart Unit Converter** module acr
 - **Phase 3.2 — Natural Query Parser & Cross-Category Search:**
   - Added `UnitQueryParser` and Smart Bar (`⌘K`) supporting natural-language queries (e.g., `180 cm to ft`, `250 mbps -> mb/s`, `5' 11" to cm`, `1 gib to gb`) and cross-category alias search.
 - **Phase 3.3 — Offline Atomic Persistence, Favorites & Undo/Redo:**
-  - Added disk-backed atomic JSON storage under `Application Support/PocketKit/UnitConverter/` (`HistoryStorageService`) for searchable conversion History (with native Edit-mode multi-select), Pinned Favorite Pairs, per-category last-used unit preferences, and a 50-step Undo/Redo stack (`UnitConverterSnapshot`).
+  - Added disk-backed atomic JSON storage (`HistoryStorageService`) for searchable conversion History (with native Edit-mode multi-select), Pinned Favorite Pairs, per-category last-used unit preferences, and a 50-step Undo/Redo stack (`UnitConverterSnapshot`).
 - **Phase 3.4 — Native macOS Workspace UX & Standalone Module Architecture:**
   - Built modular SwiftUI workspace views (`UnitConverterView+SmartBar`, `+HeroCard`, `+CompareMatrix`, `+HistoryPopover`, `+FavoritesPopover`, `+GuidePopover`) and split ViewModels (`UnitConverterViewModel+Favorites`, `+History`) featuring a Bidirectional Hero Card, Compare-All Matrix, and centered Guide sheet.
   - Decoupled Unit Converter models, services, view models, and views for clean standalone module extraction with zero third-party dependencies.
 - **Phase 3.5 — Menu Bar Quick Convert, Keyboard Shortcuts & Test Suite:**
   - Upgraded **Menu Bar Quick Access** (`MenuBarQuickAccessView`) with fast Quick Convert workflows.
-  - Added conflict-free macOS keyboard shortcuts (`⌘K`, `⇧⌘S`, `⌘S`, `⇧⌘C`, `⌥⌘C`, `⌘D`, `⌘Y`, `⌘Z`/`⇧⌘Z`).
+  - Added conflict-free macOS keyboard shortcuts (`⌘K`, `⇧⌘S`, `⌘S`, `⇧⌘C`, `⌥⌘C`, `⌘D`, `⌥⌘P`, `⌥⌘G`, `⌘Y`, `⌘Z`/`⇧⌘Z`).
   - Expanded SwiftPM test coverage with `UnitQueryParserTests`, `UnitStorageAndFavoritesTests`, `UnitConverterShortcutsAndMenuBarTests`, and updated `UnitConverterTests`.
 
-### Fixed
-
-- **v0.2 QR Code Studio Hotfix (`ShareableQRPNG`):** Fixed `ShareLink` PNG sharing reliability for generated QR codes via `ShareableQRPNG`.
-
 ---
 
-## [v0.2.0] — QR Code Studio (`v0.2-qr-studio-complete`)
-
-### Added
-
-- Completed the offline-first **QR Code Studio** in a 55% / 45% Bento workspace with 9 templates (URL/Text, Wi-Fi, Contact vCard, Email, Phone/SMS, Event, Location with `MapKit` preview + offline fallback, WhatsApp, and Social with 9 platforms & 1-click Quick Brand Kit).
-- Live scan-verified preview, `Style` / `Center` / `Caption` Inspector, reusable style presets, and Undo/Redo (`⌘Z` / `⇧⌘Z`).
-- Saved QR Folders & Library (`QRFolderGalleryView`) with atomic local persistence, reverse payload import, high-resolution PNG/SVG/PDF export, and Batch QR Export.
-- App-wide `PocketTypography` desktop scale polish and SwiftPM unit test coverage.
-
----
-
-## [v0.1.0] — Core Foundation
+## [0.1.0] — Core Foundation
 
 ### Added
 
 - Initial native macOS SwiftUI `NavigationSplitView` architecture with Swift 6 strict concurrency and zero third-party dependencies.
 - **Menu Bar Quick Access** companion popover (`MenuBarQuickAccessView`).
-- Foundational **Unit Converter** and **Developer Tools** (including `LineNumberedJSONEditor`, `ReadOnlyCodeOutputView`, and `LargeFileManager`).
+- Foundational **Unit Converter** models, services, and native macOS typography scale.
