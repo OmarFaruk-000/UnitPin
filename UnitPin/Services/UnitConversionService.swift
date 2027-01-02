@@ -43,6 +43,8 @@ nonisolated final class UnitConversionService: Sendable {
     nonisolated private static let cssPixelInMeters: Double = 0.0254 / 96.0
     nonisolated private static let relativeIntegerSnapTolerance: Double = 1e-12
     nonisolated private static let absoluteZeroToleranceKelvin: Double = -1e-9
+    nonisolated private static let scientificLowerThreshold: Double = 1e-6
+    nonisolated private static let scientificUpperThreshold: Double = 1e12
     nonisolated private static let posixLocale = Locale(identifier: "en_US_POSIX")
     nonisolated private let decimalFormatterCache = DecimalFormatterCache()
 
@@ -140,10 +142,27 @@ nonisolated final class UnitConversionService: Sendable {
 
         let cleaned = cleanFloatingPointNoise(rawValue)
         let value = (cleaned == 0.0) ? 0.0 : cleaned
-        let precision = UnitConverterPreferences.sanitizedDecimalPrecision(decimalPrecision)
+        if value == 0.0 {
+            return "0"
+        }
 
-        if abs(value) >= 1e12 || (abs(value) > 0 && abs(value) < pow(10.0, -Double(precision))) {
+        let precision = UnitConverterPreferences.sanitizedDecimalPrecision(decimalPrecision)
+        let magnitude = abs(value)
+
+        if magnitude >= Self.scientificUpperThreshold || magnitude < Self.scientificLowerThreshold {
             return formatScientific(value, precision: precision)
+        }
+
+        // Preserve readable decimal strings for everyday small values (e.g. 1 mL -> 0.001 L)
+        // that fall below the configured fixed decimal-place cutoff yet stay >= 1e-6.
+        if magnitude < pow(10.0, -Double(precision)) {
+            let significantDigits = max(precision, 1)
+            return value.formatted(
+                .number
+                    .precision(.significantDigits(1...significantDigits))
+                    .grouping(.never)
+                    .locale(Self.posixLocale)
+            )
         }
 
         return decimalFormatterCache.format(value, precision: precision, locale: Self.posixLocale)

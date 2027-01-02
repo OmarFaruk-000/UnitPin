@@ -255,10 +255,30 @@ struct UnitConverterPOSIXScientificFormattingTests {
         #expect(formatted == "-1.2346e+12")
     }
 
-    @Test("Negative small value uses symmetric scientific formatting")
+    @Test("Negative small value below 1e-6 uses symmetric scientific formatting")
     func negativeSmallScientificFormatting() {
-        let formatted = UnitConversionService.shared.formatValue(-0.0005, decimalPrecision: 2)
-        #expect(formatted == "-5.00e-04")
+        let formatted = UnitConversionService.shared.formatValue(-5e-7, decimalPrecision: 2)
+        #expect(formatted == "-5.00e-07")
+    }
+
+    @Test("Everyday small values render as decimal down to 1e-6 and switch to scientific below 1e-6")
+    func everydaySmallDecimalFormattingAndBoundaries() throws {
+        let service = UnitConversionService.shared
+        let ml = try #require(ConversionCategory.volume.units().first { $0.id == "volume.ml" })
+        let l = try #require(ConversionCategory.volume.units().first { $0.id == "volume.l" })
+        let mm = try #require(ConversionCategory.length.units().first { $0.id == "length.mm" })
+        let m = try #require(ConversionCategory.length.units().first { $0.id == "length.m" })
+
+        #expect(service.formatValue(service.convert(value: 1, from: ml, to: l), decimalPrecision: 2) == "0.001")
+        #expect(service.formatValue(service.convert(value: 1, from: mm, to: m), decimalPrecision: 2) == "0.001")
+        #expect(service.formatValue(-0.001, decimalPrecision: 2) == "-0.001")
+        #expect(service.formatValue(-0.0005, decimalPrecision: 2) == "-0.0005")
+        #expect(service.formatValue(1e-6, decimalPrecision: 2) == "0.000001")
+        #expect(service.formatValue(1e-7, decimalPrecision: 2) == "1.00e-07")
+        #expect(service.formatValue(0.0, decimalPrecision: 2) == "0")
+        #expect(service.formatValue(-0.0, decimalPrecision: 2) == "0")
+        #expect(service.formatValue(999_999_999_999.0, decimalPrecision: 2) == "999,999,999,999")
+        #expect(service.formatValue(1e12, decimalPrecision: 2) == "1.00e+12")
     }
 
     @Test("Zero precision scientific formatting omits fractional digits symmetrically")
@@ -285,16 +305,19 @@ struct UnitConverterPOSIXScientificFormattingTests {
     @Test("Formatted POSIX and scientific values round-trip cleanly through UnitExpressionParser")
     func formattedValuesRoundTripThroughExpressionParser() throws {
         let decimalText = UnitConversionService.shared.formatValue(1_000_000.25, decimalPrecision: 2)
+        let smallNegDecimalText = UnitConversionService.shared.formatValue(-0.0005, decimalPrecision: 2)
         let largeSciText = UnitConversionService.shared.formatValue(1.23456789e12, decimalPrecision: 4)
-        let smallNegSciText = UnitConversionService.shared.formatValue(-0.0005, decimalPrecision: 2)
+        let smallNegSciText = UnitConversionService.shared.formatValue(-5e-7, decimalPrecision: 2)
 
         let parsedDecimal = try UnitExpressionParser.evaluate(decimalText)
+        let parsedSmallNegDecimal = try UnitExpressionParser.evaluate(smallNegDecimalText)
         let parsedLargeSci = try UnitExpressionParser.evaluate(largeSciText)
         let parsedSmallNegSci = try UnitExpressionParser.evaluate(smallNegSciText)
 
         #expect(abs(parsedDecimal - 1_000_000.25) < 1e-9)
+        #expect(abs(parsedSmallNegDecimal - (-0.0005)) < 1e-12)
         #expect(abs(parsedLargeSci - 1.2346e12) < 1e6)
-        #expect(abs(parsedSmallNegSci - (-0.0005)) < 1e-12)
+        #expect(abs(parsedSmallNegSci - (-5e-7)) < 1e-12)
     }
 }
 

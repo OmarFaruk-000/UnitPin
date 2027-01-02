@@ -1130,15 +1130,18 @@ final class UnitConverterTests: XCTestCase {
         XCTAssertEqual(service.formatValue(.infinity, decimalPrecision: 2), "")
         XCTAssertEqual(service.formatValue(-.infinity, decimalPrecision: 4), "")
 
-        // Scientific threshold parity: precision = 2 (threshold 1e-2) vs precision = 4 (threshold 1e-4)
+        // Everyday small values (>= 1e-6) stay decimal across precisions; < 1e-6 and >= 1e12 use scientific notation
         let smallValue = 0.005
-        let formattedAtPrecision2 = service.formatValue(smallValue, decimalPrecision: 2)
-        let formattedAtPrecision4 = service.formatValue(smallValue, decimalPrecision: 4)
-        XCTAssertTrue(formattedAtPrecision2.contains("e"), "0.005 at precision 2 should use scientific notation, got '\(formattedAtPrecision2)'")
-        XCTAssertEqual(formattedAtPrecision4, "0.005")
+        XCTAssertEqual(service.formatValue(smallValue, decimalPrecision: 2), "0.005")
+        XCTAssertEqual(service.formatValue(smallValue, decimalPrecision: 4), "0.005")
 
-        let tinyValue = 0.00005
-        XCTAssertTrue(service.formatValue(tinyValue, decimalPrecision: 4).contains("e"))
+        let tinyDecimalValue = 0.00005
+        XCTAssertEqual(service.formatValue(tinyDecimalValue, decimalPrecision: 2), "0.00005")
+        XCTAssertEqual(service.formatValue(tinyDecimalValue, decimalPrecision: 4), "0.00005")
+
+        XCTAssertEqual(service.formatValue(1e-6, decimalPrecision: 2), "0.000001")
+        XCTAssertEqual(service.formatValue(1e-7, decimalPrecision: 2), "1.00e-07")
+        XCTAssertEqual(service.formatValue(1e-7, decimalPrecision: 4), "1.00e-07")
         XCTAssertTrue(service.formatValue(1e12, decimalPrecision: 2).contains("e"))
         XCTAssertTrue(service.formatValue(1e12, decimalPrecision: 4).contains("e"))
 
@@ -1146,7 +1149,7 @@ final class UnitConverterTests: XCTestCase {
         let vm = UnitConverterViewModel()
         for precision in [2, 4] {
             vm.decimalPrecision = precision
-            for sample in [0.0, -0.0, 0.005, 0.00005, 1_234.5678, 1e13, .nan, .infinity] {
+            for sample in [0.0, -0.0, 0.001, -0.001, 0.005, 0.00005, 1e-6, 1e-7, 1_234.5678, 1e13, .nan, .infinity] {
                 XCTAssertEqual(
                     vm.formatValue(sample),
                     service.formatValue(sample, decimalPrecision: precision),
@@ -1154,6 +1157,55 @@ final class UnitConverterTests: XCTestCase {
                 )
             }
         }
+    }
+
+    @MainActor
+    func testFormatValueEverydaySmallDecimalConversionsAndBoundaries() throws {
+        // Everyday small conversions: 1 mL -> L and 1 mm -> m render as "0.001" at default precision (2)
+        let vm = UnitConverterViewModel()
+        vm.decimalPrecision = 2
+
+        vm.selectedCategory = .volume
+        setUnits(vm, fromName: "Milliliters (mL)", toName: "Liters (L)")
+        vm.fromValueString = "1"
+        XCTAssertEqual(vm.toValueString, "0.001")
+
+        vm.selectedCategory = .length
+        setUnits(vm, fromName: "Millimeters (mm)", toName: "Meters (m)")
+        vm.fromValueString = "1"
+        XCTAssertEqual(vm.toValueString, "0.001")
+
+        // Direct service conversion parity
+        let ml = try XCTUnwrap(ConversionCategory.volume.units().first { $0.id == "volume.ml" })
+        let l = try XCTUnwrap(ConversionCategory.volume.units().first { $0.id == "volume.l" })
+        let mm = try XCTUnwrap(ConversionCategory.length.units().first { $0.id == "length.mm" })
+        let m = try XCTUnwrap(ConversionCategory.length.units().first { $0.id == "length.m" })
+        XCTAssertEqual(service.formatValue(service.convert(value: 1, from: ml, to: l), decimalPrecision: 2), "0.001")
+        XCTAssertEqual(service.formatValue(service.convert(value: 1, from: mm, to: m), decimalPrecision: 2), "0.001")
+
+        // Lower boundary: 1e-6 stays decimal, 1e-7 switches to scientific notation
+        for precision in [2, 4, 6] {
+            XCTAssertEqual(service.formatValue(1e-6, decimalPrecision: precision), "0.000001")
+            XCTAssertEqual(service.formatValue(1e-7, decimalPrecision: precision), "1.00e-07")
+        }
+
+        // Negative small values and zero normalization
+        XCTAssertEqual(service.formatValue(-0.001, decimalPrecision: 2), "-0.001")
+        XCTAssertEqual(service.formatValue(-0.0005, decimalPrecision: 2), "-0.0005")
+        XCTAssertEqual(service.formatValue(-1e-6, decimalPrecision: 2), "-0.000001")
+        XCTAssertEqual(service.formatValue(-1e-7, decimalPrecision: 2), "-1.00e-07")
+        XCTAssertEqual(service.formatValue(0.0, decimalPrecision: 2), "0")
+        XCTAssertEqual(service.formatValue(-0.0, decimalPrecision: 2), "0")
+
+        // Upper boundary near 1e12: below 1e12 stays grouped decimal, >= 1e12 uses scientific notation
+        XCTAssertEqual(service.formatValue(999_999_999_999.0, decimalPrecision: 2), "999,999,999,999")
+        XCTAssertEqual(service.formatValue(-999_999_999_999.0, decimalPrecision: 2), "-999,999,999,999")
+        XCTAssertEqual(service.formatValue(1e12, decimalPrecision: 2), "1.00e+12")
+        XCTAssertEqual(service.formatValue(-1e12, decimalPrecision: 2), "-1.00e+12")
+
+        // Extreme precision clamping remains safe for small decimal values
+        XCTAssertEqual(service.formatValue(0.001, decimalPrecision: -999), "0.001")
+        XCTAssertEqual(service.formatValue(0.001, decimalPrecision: 100_000), "0.001")
     }
 }
 
