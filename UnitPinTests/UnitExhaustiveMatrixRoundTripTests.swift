@@ -685,7 +685,7 @@ struct UnitExhaustiveMatrixRoundTripTests {
     @Test("Format -> parse numeric round-trip matrix across precisions 0...15 and wide magnitudes")
     func formatToParseNumericRoundTripMatrix() throws {
         let service = UnitConversionService.shared
-        let magnitudes: [Double] = [0.0, 1.0, -1.0, 1_234_567.89, 1e-10, 1e15, -459.67]
+        let magnitudes: [Double] = [0.0, 1.0, -1.0, 0.001, -0.001, 1e-6, 1e-7, 1_234_567.89, 1e-10, 1e15, -459.67]
 
         for precision in 0...15 {
             let step = pow(10.0, -Double(precision))
@@ -700,7 +700,7 @@ struct UnitExhaustiveMatrixRoundTripTests {
                 )
                 #expect(parsed.isFinite)
 
-                let usesScientific = abs(value) >= 1e12 || (abs(value) > 0.0 && abs(value) < step)
+                let usesScientific = abs(value) >= 1e12 || (abs(value) > 0.0 && abs(value) < 1e-6)
                 if usesScientific {
                     let relativeTolerance = 0.51 * step + 1e-12
                     let relativeError = abs(parsed - value) / max(abs(value), Double.leastNormalMagnitude)
